@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import Runs from "./pages/Runs";
 import Jobs from "./pages/Jobs";
 import Compute from "./pages/Compute";
 import Catalog from "./pages/Catalog";
@@ -9,12 +8,12 @@ import Files from "./pages/Files";
 const NAV = [
   { sec: "工作區", items: [{ id: "files", label: "檔案", icon: "M3 2.5h6l4 4v7H3zM9 2.5v4h4" }] },
   { sec: "資料", items: [{ id: "catalog", label: "目錄", icon: "M8 2c3 0 5 .9 5 2s-2 2-5 2-5-.9-5-2 2-2 5-2ZM3 4v8c0 1.1 2 2 5 2s5-.9 5-2V4" }] },
-  { sec: "任務與流程", items: [{ id: "jobs", label: "任務", icon: "M2 3.5h12v9H2zM2 6.5h12" }, { id: "runs", label: "執行紀錄", icon: "M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2ZM6.5 5.5v5l4-2.5-4-2.5Z" }] },
+  { sec: "任務與流程", items: [{ id: "jobs", label: "任務", icon: "M2 3.5h12v9H2zM2 6.5h12" }] },
   { sec: "運算", items: [{ id: "compute", label: "Compute", icon: "M3 3h10v10H3zM6 6h4v4H6z" }] },
   { sec: "SQL", items: [{ id: "sql", label: "SQL Editor", icon: "M5 5 2 8l3 3M11 5l3 3-3 3M9 3.5l-2 9" }] },
 ];
 
-const PAGES: Record<string, (p: { param?: string }) => JSX.Element> = { jobs: Jobs, runs: Runs, files: Files, catalog: Catalog, compute: Compute, sql: Sql };
+const PAGES: Record<string, (p: { param?: string }) => JSX.Element> = { jobs: Jobs, files: Files, catalog: Catalog, compute: Compute, sql: Sql };
 
 function useRoute(): { page: string; param?: string } {
   const read = () => { const [p, param] = location.hash.replace(/^#\/?/, "").split("/"); return { page: p in PAGES ? p : "jobs", param }; };
