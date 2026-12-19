@@ -1,0 +1,133 @@
+# DEV ONLY: credentials below are local-development defaults. Do not reuse in shared/prod clusters.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: dp-infra
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: dp-credentials
+  namespace: dp-infra
+stringData:
+  POSTGRES_USER: dataplatform
+  POSTGRES_PASSWORD: dev-password
+  POSTGRES_DB: dataplatform
+  AWS_ACCESS_KEY_ID: dpaccess
+  AWS_SECRET_ACCESS_KEY: dev-s3-secret-key
+  s3.json: |
+    {"identities":[{"name":"admin","credentials":[{"accessKey":"dpaccess","secretKey":"dev-s3-secret-key"}],"actions":["Admin","Read","Write","List","Tagging"]}]}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+  namespace: dp-infra
+spec:
+  serviceName: postgres
+  replicas: 1
+  selector:
+    matchLabels: {app: postgres}
+  template:
+    metadata:
+      labels: {app: postgres}
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16
+          envFrom: [{secretRef: {name: dp-credentials}}]
+          env:
+            - {name: PGDATA, value: /var/lib/postgresql/data/pgdata}
+          ports: [{containerPort: 5432}]
+          readinessProbe:
+            exec: {command: [pg_isready, -U, dataplatform]}
+          volumeMounts: [{name: data, mountPath: /var/lib/postgresql/data}]
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 1Gi}
+  volumeClaimTemplates:
+    - metadata: {name: data}
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: {requests: {storage: 5Gi}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  namespace: dp-infra
+spec:
+  selector: {app: postgres}
+  ports: [{port: 5432}]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: s3
+  namespace: dp-infra
+spec:
+  serviceName: s3
+  replicas: 1
+  selector:
+    matchLabels: {app: s3}
+  template:
+    metadata:
+      labels: {app: s3}
+    spec:
+      enableServiceLinks: false  # avoid injected S3_PORT env being parsed by weed
+      containers:
+        - name: seaweedfs
+          # S3-compatible object store (SeaweedFS). MinIO no longer publishes public images.
+          image: chrislusf/seaweedfs@sha256:f26673b1a6c7545d8b68f70513ebe07b71d2c5d1173357039e5b679bcb5ea168
+          args: [server, -dir=/data, -s3, -s3.config=/etc/s3/s3.json, -master.volumeSizeLimitMB=1024]
+          ports: [{containerPort: 8333}]
+          readinessProbe:
+            tcpSocket: {port: 8333}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+            - {name: s3conf, mountPath: /etc/s3}
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 1Gi}
+      volumes:
+        - name: s3conf
+          secret:
+            secretName: dp-credentials
+            items: [{key: s3.json, path: s3.json}]
+  volumeClaimTemplates:
+    - metadata: {name: data}
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: {requests: {storage: 10Gi}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: s3
+  namespace: dp-infra
+spec:
+  selector: {app: s3}
+  ports:
+    - {name: s3, port: 9000, targetPort: 8333}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: s3-init
+  namespace: dp-infra
+spec:
+  backoffLimit: 10
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: aws
+          image: amazon/aws-cli:2.22.0
+          envFrom: [{secretRef: {name: dp-credentials}}]
+          env: [{name: AWS_DEFAULT_REGION, value: us-east-1}]
+          command: [sh, -c]
+          args:
+            - |
+              for b in warehouse checkpoints spark-artifacts spark-events; do
+                aws --endpoint-url http://s3:9000 s3api head-bucket --bucket $b 2>/dev/null || aws --endpoint-url http://s3:9000 s3 mb s3://$b || exit 1
+              done
