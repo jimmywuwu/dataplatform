@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { api, type EngineVersion, type Folder, type Job, type JobConfig, type JobDetail, type JobVersion } from "../api";
 import { EngineIcon, ErrorBox, StateBadge, ago, duration, usePoll, useToast } from "../ui";
 import { InstancePanel } from "./InstanceDrawer";
@@ -174,24 +174,9 @@ function JobPage({ id, folders, onChanged, show }: { id: string; folders: Folder
     <>
     <div className="detail">
       <section className="panel">
-        <div className="jobhead">
-          <div>
-            <h2 className="withicon"><EngineIcon engine={engineOf(j.type)} size={20} />{j.name}</h2>
-            <div className="row"><span className={`tag ${engineOf(j.type)}`}>{j.type}</span><span className="dim mono">{j.id}</span>
-              <span className="dim">{unsaved ? "尚未設定參數" : `目前版本 v${d.current!.version}`}</span></div>
-          </div>
-          <div className="acts">
-            <select value={j.folderId} onChange={(e) => move(e.target.value)} aria-label="所在資料夾">
-              <option value="">根目錄</option>{folders.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
-            </select>
-            <button className="btn primary" onClick={run} disabled={unsaved || dirty} title={dirty ? "請先儲存設定" : ""}>立即執行</button>
-            {confirmDel ? <><button className="btn danger" onClick={remove}>確認刪除</button><button className="btn" onClick={() => setConfirmDel(false)}>取消</button></> : <button className="btn danger" onClick={() => setConfirmDel(true)}>刪除任務</button>}
-          </div>
-        </div>
-      </section>
-
-      <section className="panel">
-        <div className="sect"><h3>參數設定</h3>
+        <div className="sect">
+          <h3 className="withicon"><EngineIcon engine={engineOf(j.type)} size={18} />{j.name}<span className="dim">· 參數設定</span></h3>
+          <button className="btn primary" onClick={run} disabled={unsaved || dirty} title={dirty ? "請先儲存設定" : unsaved ? "請先儲存參數" : ""}>立即執行</button>
         </div>
         <form className="form" onSubmit={(e) => { e.preventDefault(); save(); }}>
           <label>任務類型
@@ -252,7 +237,24 @@ function JobPage({ id, folders, onChanged, show }: { id: string; folders: Folder
 
       <InstancePanel jobName={j.name} inst={inst} show={show} />
     </div>
-    <VersionSide versions={d.versions} currentVersion={d.current?.version} draft={draft} dirty={dirty}
+    <VersionSide info={
+      <div className="infobox">
+        <h2 className="withicon"><EngineIcon engine={engineOf(j.type)} size={20} />{j.name}</h2>
+        <div className="row"><span className={`tag ${engineOf(j.type)}`}>{j.type}</span><span className="dim mono">{j.id}</span></div>
+        <dl className="pl">
+          <div className="prow"><dt>目前版本</dt><dd>{unsaved ? "尚未設定參數" : `v${d.current!.version}`}</dd></div>
+          <div className="prow"><dt>擁有者</dt><dd>{j.owner || "-"}</dd></div>
+          {j.description && <div className="prow"><dt>說明</dt><dd>{j.description}</dd></div>}
+          <div className="prow"><dt>所在資料夾</dt><dd>
+            <select value={j.folderId} onChange={(e) => move(e.target.value)} aria-label="所在資料夾">
+              <option value="">根目錄</option>{folders.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+            </select></dd></div>
+        </dl>
+        <div className="acts">
+          {confirmDel ? <><button className="btn danger" onClick={remove}>確認刪除</button><button className="btn" onClick={() => setConfirmDel(false)}>取消</button></> : <button className="btn danger" onClick={() => setConfirmDel(true)}>刪除任務</button>}
+        </div>
+      </div>
+    } versions={d.versions} currentVersion={d.current?.version} draft={draft} dirty={dirty}
       onLoad={(v) => { setF({ ...toForm(f.type, v.config), type: f.type, comment: "" }); setDirty(true); show(`已載入 v${v.version} 的參數,尚未儲存`); }} />
     </>
   );
@@ -299,8 +301,8 @@ function flat(c: JobConfig): Record<string, string> {
   return o;
 }
 
-function VersionSide({ versions, currentVersion, draft, dirty, onLoad }: { versions: JobVersion[]; currentVersion?: number; draft: JobConfig | null; dirty: boolean; onLoad: (v: JobVersion) => void }) {
-  const [tab, setTab] = useState<"list" | "compare">("list");
+function VersionSide({ info, versions, currentVersion, draft, dirty, onLoad }: { info: ReactNode; versions: JobVersion[]; currentVersion?: number; draft: JobConfig | null; dirty: boolean; onLoad: (v: JobVersion) => void }) {
+  const [tab, setTab] = useState<"info" | "list" | "compare">("info");
   const [collapsed, setCollapsedRaw] = useState(() => { try { return localStorage.getItem("dp.versionsCollapsed") !== "0"; } catch { return true; } });
   const setCollapsed = (v: boolean) => { setCollapsedRaw(v); try { localStorage.setItem("dp.versionsCollapsed", v ? "1" : "0"); } catch { /* ignore */ } };
   const [a, setA] = useState<string>();
@@ -326,16 +328,18 @@ function VersionSide({ versions, currentVersion, draft, dirty, onLoad }: { versi
   return (
     collapsed ? (
       <aside className="panel side collapsed" aria-label="版本">
-        <button className="railbtn" onClick={() => setCollapsed(false)} title="展開版本參數" aria-label="展開版本參數"><span>‹</span><b>版本參數 ({versions.length})</b></button>
+        <button className="railbtn" onClick={() => setCollapsed(false)} title="展開任務資訊與版本參數" aria-label="展開任務資訊與版本參數"><span>‹</span><b>任務資訊 · 版本 ({versions.length})</b></button>
       </aside>
     ) : (
     <aside className="panel side" aria-label="版本">
       <div className="tabs" role="tablist">
         <button className="x" onClick={() => setCollapsed(true)} title="縮起" aria-label="縮起版本參數">›</button>
+        <button role="tab" aria-selected={tab === "info"} onClick={() => setTab("info")}>任務資訊</button>
         <button role="tab" aria-selected={tab === "list"} onClick={() => setTab("list")}>版本參數 ({versions.length})</button>
         <button role="tab" aria-selected={tab === "compare"} onClick={() => setTab("compare")}>比較</button>
       </div>
 
+      {tab === "info" && info}
       {tab === "list" && (
         <div className="vcards">
           {versions.length === 0 && <div className="dim pad">還沒有版本。儲存參數後會出現在這裡。</div>}
