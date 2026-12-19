@@ -169,7 +169,7 @@ img.eicon{object-fit:contain}
 .treetools{display:flex;flex-direction:column;gap:6px;padding:8px 10px 10px;border-bottom:1px solid var(--line);margin-bottom:6px}
 .treetools .dim{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px}
 .btn.sm{padding:3px 9px;font-size:13px}
-.split.job{grid-template-columns:300px minmax(0,1fr) 340px}
+.split.job{grid-template-columns:300px minmax(0,1fr)}
 .side{position:sticky;top:64px;max-height:calc(100vh - 80px);overflow:auto;align-self:start}
 .side .hint{margin:8px 16px 0;font-size:12px}
 .vlist{list-style:none;margin:0;padding:8px 0}
@@ -220,7 +220,6 @@ a.btn.disabled{opacity:.45;pointer-events:none}
 .idhead .grow{flex:1}
 
 /* collapsible version rail */
-.split.job:has(.side.collapsed){grid-template-columns:300px minmax(0,1fr) 44px}
 .side.collapsed{padding:0;max-height:none}
 .railbtn{all:unset;box-sizing:border-box;cursor:pointer;width:100%;display:flex;flex-direction:column;align-items:center;gap:10px;padding:12px 0;color:var(--ink-2)}
 .railbtn b{writing-mode:vertical-rl;font-weight:600;letter-spacing:.08em}
@@ -232,3 +231,10 @@ a.btn.disabled{opacity:.45;pointer-events:none}
 .infobox h2{margin:0;font-size:18px}
 .infobox select{border:1px solid var(--line);background:var(--surface);color:inherit;border-radius:4px;padding:4px 8px;max-width:100%}
 .sect .btn.primary{margin-left:auto}
+
+/* the info/versions panel floats over the page: it never takes space from the layout */
+.split.job .side{position:fixed;top:56px;right:0;bottom:0;width:min(420px,100%);max-height:none;grid-column:auto;z-index:15;border-radius:0;border-width:0 0 0 1px;box-shadow:var(--shadow);overflow:auto;animation:slidein .18s ease-out}
+.split.job .side.collapsed{top:140px;bottom:auto;width:36px;border-width:1px 0 1px 1px;border-radius:6px 0 0 6px;overflow:visible;animation:none;box-shadow:var(--shadow)}
+@keyframes slidein{from{transform:translateX(100%)}to{transform:none}}
+@media (prefers-reduced-motion:reduce){.split.job .side{animation:none}}
+.side .tabs .x{font-size:20px}
