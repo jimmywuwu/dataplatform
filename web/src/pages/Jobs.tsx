@@ -301,6 +301,8 @@ function flat(c: JobConfig): Record<string, string> {
 
 function VersionSide({ versions, currentVersion, draft, dirty, onLoad }: { versions: JobVersion[]; currentVersion?: number; draft: JobConfig | null; dirty: boolean; onLoad: (v: JobVersion) => void }) {
   const [tab, setTab] = useState<"list" | "compare">("list");
+  const [collapsed, setCollapsedRaw] = useState(() => { try { return localStorage.getItem("dp.versionsCollapsed") !== "0"; } catch { return true; } });
+  const setCollapsed = (v: boolean) => { setCollapsedRaw(v); try { localStorage.setItem("dp.versionsCollapsed", v ? "1" : "0"); } catch { /* ignore */ } };
   const [a, setA] = useState<string>();
   const [b, setB] = useState<string>();
   const [onlyDiff, setOnlyDiff] = useState(true);
@@ -322,8 +324,14 @@ function VersionSide({ versions, currentVersion, draft, dirty, onLoad }: { versi
   const options = [{ k: "draft", t: name("draft") }, ...versions.map((v) => ({ k: String(v.version), t: `v${v.version}${v.version === currentVersion ? "(目前)" : ""}` }))];
 
   return (
+    collapsed ? (
+      <aside className="panel side collapsed" aria-label="版本">
+        <button className="railbtn" onClick={() => setCollapsed(false)} title="展開版本參數" aria-label="展開版本參數"><span>‹</span><b>版本參數 ({versions.length})</b></button>
+      </aside>
+    ) : (
     <aside className="panel side" aria-label="版本">
       <div className="tabs" role="tablist">
+        <button className="x" onClick={() => setCollapsed(true)} title="縮起" aria-label="縮起版本參數">›</button>
         <button role="tab" aria-selected={tab === "list"} onClick={() => setTab("list")}>版本參數 ({versions.length})</button>
         <button role="tab" aria-selected={tab === "compare"} onClick={() => setTab("compare")}>比較</button>
       </div>
@@ -332,7 +340,7 @@ function VersionSide({ versions, currentVersion, draft, dirty, onLoad }: { versi
         <div className="vcards">
           {versions.length === 0 && <div className="dim pad">還沒有版本。儲存參數後會出現在這裡。</div>}
           {versions.map((v, n) => (
-            <details key={v.version} className="vcard" open>
+            <details key={v.version} className="vcard">
               <summary>
                 <b>v{v.version}</b>
                 {v.version === currentVersion && <span className="tag">目前</span>}
@@ -374,5 +382,6 @@ function VersionSide({ versions, currentVersion, draft, dirty, onLoad }: { versi
         </div>
       )}
     </aside>
+    )
   );
 }
