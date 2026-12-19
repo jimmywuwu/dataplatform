@@ -49,7 +49,7 @@ export const api = {
     return req<Instance[]>("GET", "/instances" + (p ? "?" + p : ""));
   },
   instance: (id: string) => req<{ instance: Instance; events: InstanceEvent[] }>("GET", `/instances/${id}`),
-  logs: (id: string) => req<{ logs: string; note?: string }>("GET", `/instances/${id}/logs`),
+  logs: (id: string, source: "submit" | "app") => req<{ logs: string; note?: string }>("GET", `/instances/${id}/logs?source=${source}`),
   act: (id: string, a: "stop" | "restart" | "savepoint") => req<Instance>("POST", `/instances/${id}/${a}`),
   queues: () => req<Queue[]>("GET", "/queues"),
   tables: () => req<Table[]>("GET", "/catalog/tables"),

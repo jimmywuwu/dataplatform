@@ -1,11 +1,17 @@
 package k8s
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
 	"io"
+	"mime"
+	"net/http"
+	"net/url"
+	pathpkg "path"
+	"sort"
 	"strings"
 	"time"
 
@@ -159,8 +165,7 @@ func (r *Runner) Observe(ctx context.Context, i api.Instance) (api.Observation, 
 	return api.Observation{State: st, Message: msg}, nil
 }
 
-// Logs returns the tail of the driver / job manager log (or the artifact downloader's log while it is still starting).
-func (r *Runner) Logs(ctx context.Context, i api.Instance, tail int) (string, error) {
+func (r *Runner) driverPod(ctx context.Context, i api.Instance) (*corev1.Pod, string, error) {
 	sel := "sparkoperator.k8s.io/app-name=" + i.K8sRef + ",spark-role=driver"
 	container := "spark-kubernetes-driver"
 	if i.Engine == "flink" {
@@ -168,25 +173,126 @@ func (r *Runner) Logs(ctx context.Context, i api.Instance, tail int) (string, er
 	}
 	pods, err := r.cs.CoreV1().Pods(r.cfg.Namespace).List(ctx, metav1.ListOptions{LabelSelector: sel})
 	if err != nil {
-		return "", err
+		return nil, "", err
 	}
 	if len(pods.Items) == 0 {
-		return "", fmt.Errorf("no pod yet")
+		return nil, "", fmt.Errorf("no pod yet")
 	}
-	pod := pods.Items[0]
+	return &pods.Items[0], container, nil
+}
+
+func (r *Runner) containerLog(ctx context.Context, pod, container string, tail int) (string, error) {
 	t := int64(tail)
-	for _, c := range []string{container, "fetch-artifact"} {
-		rc, err := r.cs.CoreV1().Pods(r.cfg.Namespace).GetLogs(pod.Name, &corev1.PodLogOptions{Container: c, TailLines: &t}).Stream(ctx)
+	rc, err := r.cs.CoreV1().Pods(r.cfg.Namespace).GetLogs(pod, &corev1.PodLogOptions{Container: container, TailLines: &t}).Stream(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer rc.Close()
+	b, _ := io.ReadAll(io.LimitReader(rc, 1<<20))
+	return strings.TrimRight(string(b), "\n"), nil
+}
+
+// Logs: source "app" is the driver / job manager output; "submit" is everything that happens before it
+// (operator status, Kubernetes events of the workload and its pod, and the artifact download).
+func (r *Runner) Logs(ctx context.Context, i api.Instance, source string, tail int) (string, error) {
+	pod, container, perr := r.driverPod(ctx, i)
+	if source == "submit" {
+		return r.submitLog(ctx, i, pod)
+	}
+	if perr != nil {
+		return "", perr
+	}
+	if out, err := r.containerLog(ctx, pod.Name, container, tail); err == nil {
+		return out, nil
+	}
+	return "", fmt.Errorf("pod %s (%s) has no readable application log yet", pod.Name, pod.Status.Phase)
+}
+
+func (r *Runner) submitLog(ctx context.Context, i api.Instance, pod *corev1.Pod) (string, error) {
+	var b strings.Builder
+	if o, err := r.dyn.Resource(gvrFor(i)).Namespace(r.cfg.Namespace).Get(ctx, i.K8sRef, metav1.GetOptions{}); err == nil {
+		status, _ := o.Object["status"].(map[string]any)
+		st, msg := MapSpark(status)
+		if i.Engine == "flink" {
+			st, msg = MapFlink(status)
+		}
+		fmt.Fprintf(&b, "== %s %s ==\nstate: %s %s\n", gvrFor(i).Resource, i.K8sRef, st, msg)
+	}
+	names := []string{i.K8sRef}
+	if pod != nil {
+		names = append(names, pod.Name)
+	}
+	type ev struct {
+		t   time.Time
+		txt string
+	}
+	var evs []ev
+	for _, n := range names {
+		list, err := r.cs.CoreV1().Events(r.cfg.Namespace).List(ctx, metav1.ListOptions{FieldSelector: "involvedObject.name=" + n})
 		if err != nil {
 			continue
 		}
-		defer rc.Close()
-		b, _ := io.ReadAll(io.LimitReader(rc, 1<<20))
-		out := string(b)
-		if c != container {
-			out = "[artifact download]\n" + out
+		for _, e := range list.Items {
+			t := e.LastTimestamp.Time
+			if t.IsZero() {
+				t = e.EventTime.Time
+			}
+			evs = append(evs, ev{t, fmt.Sprintf("%s  %-7s %-22s %s", t.Format("15:04:05"), e.Type, e.Reason, e.Message)})
 		}
-		return strings.TrimRight(out, "\n"), nil
 	}
-	return "", fmt.Errorf("pod %s (%s) has no readable container log yet", pod.Name, pod.Status.Phase)
+	sort.Slice(evs, func(a, c int) bool { return evs[a].t.Before(evs[c].t) })
+	b.WriteString("\n== events ==\n")
+	for _, e := range evs {
+		b.WriteString(e.txt + "\n")
+	}
+	if pod != nil {
+		if out, err := r.containerLog(ctx, pod.Name, "fetch-artifact", 200); err == nil && out != "" {
+			b.WriteString("\n== artifact download (init container) ==\n" + out + "\n")
+		}
+	}
+	return strings.TrimRight(b.String(), "\n"), nil
 }
+
+// ProxyUI streams the engine web UI through the Kubernetes API server's service proxy.
+func (r *Runner) ProxyUI(ctx context.Context, i api.Instance, path, rawQuery string, w http.ResponseWriter) error {
+	svc := i.K8sRef + "-ui-svc:4040"
+	if i.Engine == "flink" {
+		svc = i.K8sRef + "-rest:8081"
+	}
+	svc = "http:" + svc // the Spark UI port is unnamed; without a scheme the API server assumes https
+	if i.Engine != "flink" && path == "" {
+		path = "jobs/" // Spark redirects "/" through its proxyBase, which the API server proxy rejects
+	}
+	// AbsPath (unlike Suffix) keeps the trailing slash, which the Spark UI needs
+	req := r.cs.CoreV1().RESTClient().Get().AbsPath("/api/v1/namespaces/" + r.cfg.Namespace + "/services/" + svc + "/proxy/" + path)
+	for k, vs := range parseQuery(rawQuery) {
+		for _, v := range vs {
+			req = req.Param(k, v)
+		}
+	}
+	res := req.Do(ctx)
+	var code int
+	res.StatusCode(&code)
+	raw, err := res.Raw()
+	if err != nil && len(raw) == 0 {
+		return err
+	}
+	// the API server rewrites absolute links in HTML to its own proxy path; undo that so links resolve under our /ui/ prefix
+	raw = bytes.ReplaceAll(raw, []byte("/api/v1/namespaces/"+r.cfg.Namespace+"/services/"+strings.TrimPrefix(svc, "http:")+"/proxy"), nil)
+	raw = bytes.ReplaceAll(raw, []byte("/api/v1/namespaces/"+r.cfg.Namespace+"/services/"+svc+"/proxy"), nil)
+	ct := http.DetectContentType(raw)
+	if m := mime.TypeByExtension(pathpkg.Ext(path)); m != "" {
+		ct = m
+	} else if path == "" || strings.HasSuffix(path, "/") {
+		ct = "text/html; charset=utf-8"
+	}
+	w.Header().Set("Content-Type", ct)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if code != 0 {
+		w.WriteHeader(code)
+	}
+	_, _ = w.Write(raw)
+	return nil
+}
+
+func parseQuery(q string) url.Values { v, _ := url.ParseQuery(q); return v }

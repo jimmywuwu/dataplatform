@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"net/http"
 	"testing"
 )
 
@@ -24,7 +25,10 @@ func (f *fakeRunner) Savepoint(context.Context, Instance) error { f.savepoints++
 func (f *fakeRunner) Observe(context.Context, Instance) (Observation, error) {
 	return f.obs, f.obsErr
 }
-func (f *fakeRunner) Logs(context.Context, Instance, int) (string, error) { return "log", nil }
+func (f *fakeRunner) Logs(context.Context, Instance, string, int) (string, error) { return "log", nil }
+func (f *fakeRunner) ProxyUI(context.Context, Instance, string, string, http.ResponseWriter) error {
+	return nil
+}
 
 func managedStore(t *testing.T, jobID string) (*Store, *fakeRunner, Instance) {
 	t.Helper()

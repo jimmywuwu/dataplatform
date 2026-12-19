@@ -105,12 +105,35 @@ func (s *Server) Routes(mux *http.ServeMux) {
 			writeJSON(w, 200, map[string]string{"logs": "", "note": "no live workload for this instance (sample data or not created yet)"})
 			return
 		}
-		logs, err := rn.Logs(r.Context(), i, 300)
+		src := r.URL.Query().Get("source")
+		if src != "submit" {
+			src = "app"
+		}
+		logs, err := rn.Logs(r.Context(), i, src, 300)
 		if err != nil {
 			writeJSON(w, 200, map[string]string{"logs": "", "note": "logs are not available yet: " + err.Error()})
 			return
 		}
 		writeJSON(w, 200, map[string]string{"logs": logs})
+	})
+	uiHandler := func(w http.ResponseWriter, r *http.Request) {
+		i, _, err := s.Store.GetInstance(r.PathValue("id"))
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		rn := s.Store.Runner()
+		if rn == nil || i.K8sRef == "" {
+			writeJSON(w, 404, map[string]string{"error": "no live workload for this instance"})
+			return
+		}
+		if err := rn.ProxyUI(r.Context(), i, r.PathValue("path"), r.URL.RawQuery, w); err != nil {
+			writeJSON(w, 502, map[string]string{"error": "UI not reachable (is the job running?): " + err.Error()})
+		}
+	}
+	mux.HandleFunc("GET /api/v1/instances/{id}/ui/{path...}", uiHandler)
+	mux.HandleFunc("GET /api/v1/instances/{id}/ui", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, r.URL.Path+"/", http.StatusFound)
 	})
 	mux.HandleFunc("GET /api/v1/queues", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 200, s.Store.Queues()) })
 	mux.HandleFunc("GET /api/v1/catalog/tables", func(w http.ResponseWriter, _ *http.Request) {

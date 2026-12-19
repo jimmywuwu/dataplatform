@@ -138,6 +138,8 @@ func SparkApp(c Config, ref string, i api.Instance, v api.JobVersion) (map[strin
 		"sparkConf":           strMap(cfg.Conf),
 		"volumes":             []any{map[string]any{"name": "artifacts", "emptyDir": map[string]any{}}},
 	}
+	// the UI is served through the API (/instances/{id}/ui/), so Spark must generate links under that prefix
+	spec["sparkConf"].(map[string]any)["spark.ui.proxyBase"] = UIBase(i.ID)
 	if strings.HasSuffix(file, ".py") {
 		typ = "Python"
 		spec["pythonVersion"] = "3"
@@ -334,3 +336,6 @@ func sortedKeys(m map[string]any) []string {
 	sort.Strings(k)
 	return k
 }
+
+// UIBase is the public path prefix under which an instance's Spark/Flink web UI is proxied.
+func UIBase(instanceID string) string { return "/api/v1/instances/" + instanceID + "/ui" }

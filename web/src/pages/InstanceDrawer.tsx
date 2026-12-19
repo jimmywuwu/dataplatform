@@ -23,6 +23,7 @@ export function InstanceDrawer({ id, onClose, onChanged, show }: { id: string; o
             <div className="acts">
               <button className="btn danger" disabled={!live} onClick={() => act("stop")}>停止</button>
               <button className="btn" disabled={!done} onClick={() => act("restart")}>重新執行</button>
+              {i.k8sRef && <a className={`btn ${i.state === "RUNNING" ? "" : "disabled"}`} href={i.state === "RUNNING" ? `/api/v1/instances/${id}/ui/` : undefined} target="_blank" rel="noreferrer" aria-disabled={i.state !== "RUNNING"} title={i.state === "RUNNING" ? "" : "只有執行中才能開啟"}>開啟 {i.engine === "flink" ? "Flink Dashboard" : "Spark UI"} ↗</a>}
               {i.engine === "flink" && <button className="btn" disabled={i.state !== "RUNNING"} onClick={() => act("savepoint")}>觸發 Savepoint</button>}
             </div>
           )}
@@ -60,9 +61,18 @@ export function InstanceDrawer({ id, onClose, onChanged, show }: { id: string; o
 
 
 function LogsTab({ id }: { id: string }) {
-  const l = usePoll(() => api.logs(id), [id], 3000);
-  if (l.error) return <ErrorBox error={l.error} />;
-  if (!l.data) return <div className="empty">載入中…</div>;
-  if (!l.data.logs) return <div className="dim">{l.data.note ?? "目前沒有日誌"}</div>;
-  return <pre className="log">{l.data.logs}</pre>;
+  const [src, setSrc] = useState<"submit" | "app">("app");
+  const l = usePoll(() => api.logs(id, src), [id, src], 3000);
+  const data = l.data;
+  return (
+    <>
+      <div className="seg" role="tablist" aria-label="日誌來源">
+        <button role="tab" aria-selected={src === "submit"} onClick={() => setSrc("submit")}>提交 log</button>
+        <button role="tab" aria-selected={src === "app"} onClick={() => setSrc("app")}>Application log</button>
+      </div>
+      <p className="dim hint">{src === "submit" ? "提交階段:Operator 狀態、K8s 事件、下載 jar 的 init container。" : "Driver(Spark)或 JobManager(Flink)的輸出,最後 300 行。"}</p>
+      {l.error ? <ErrorBox error={l.error} /> : !data ? <div className="empty">載入中…</div>
+        : !data.logs ? <div className="dim">{data.note ?? "目前沒有日誌"}</div> : <pre className="log">{data.logs}</pre>}
+    </>
+  );
 }

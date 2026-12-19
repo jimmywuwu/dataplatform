@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"strconv"
 	"time"
 )
@@ -26,7 +27,10 @@ type Runner interface {
 	Resume(ctx context.Context, i Instance) error
 	Savepoint(ctx context.Context, i Instance) error
 	Observe(ctx context.Context, i Instance) (Observation, error)
-	Logs(ctx context.Context, i Instance, tail int) (string, error)
+	// Logs returns "submit" (artifact download, operator events) or "app" (driver / job manager) output.
+	Logs(ctx context.Context, i Instance, source string, tail int) (string, error)
+	// ProxyUI forwards a request to the engine web UI (Spark UI / Flink dashboard) of the instance.
+	ProxyUI(ctx context.Context, i Instance, path, rawQuery string, w http.ResponseWriter) error
 }
 
 // SetRunner makes instances submitted from now on real (reconciled against the cluster).
