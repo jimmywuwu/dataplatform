@@ -185,3 +185,23 @@ img.eicon{object-fit:contain}
 .drow .del::before{content:"− "}.drow .add::before{content:"+ "}
 @media (max-width:1320px){.split.job{grid-template-columns:260px minmax(0,1fr)}.split.job .side{grid-column:2;position:static;max-height:none}}
 @media (max-width:900px){.split.job{grid-template-columns:minmax(0,1fr)}.split.job .side{grid-column:auto}}
+
+/* version tabs */
+.side .tabs{padding:0 12px}
+.pad{padding:12px 16px}
+.vcards{display:flex;flex-direction:column}
+.vcard{border-bottom:1px solid var(--line);padding:10px 16px}
+.vcard summary{cursor:pointer;display:flex;gap:8px;align-items:center;list-style:none}
+.vcard summary::-webkit-details-marker{display:none}
+.vcard summary::before{content:"▾";color:var(--ink-3)}
+.vcard:not([open]) summary::before{content:"▸"}
+.vcomment{margin:6px 0 0;color:var(--ink-2);font-size:13px}
+.pl{margin:8px 0;display:flex;flex-direction:column;gap:0}
+.prow{display:grid;grid-template-columns:104px minmax(0,1fr);gap:8px;padding:3px 0;border-bottom:1px dashed var(--line)}
+.prow:last-child{border-bottom:0}
+.prow dt{color:var(--ink-3);font-size:12px}
+.prow dd{margin:0;word-break:break-all;white-space:pre-wrap}
+.vcard .acts{margin-top:6px}
+.cmpsel{display:grid;grid-template-columns:1fr auto 1fr;gap:8px;align-items:end;padding:12px 16px 4px}
+.cmpsel label{display:flex;flex-direction:column;gap:4px;color:var(--ink-2)}
+.cmpsel select{border:1px solid var(--line);background:var(--surface);border-radius:4px;padding:5px 8px;min-width:0}

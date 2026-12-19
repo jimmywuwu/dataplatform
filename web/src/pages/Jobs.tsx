@@ -346,58 +346,79 @@ function flat(c: JobConfig): Record<string, string> {
 }
 
 function VersionSide({ versions, currentVersion, draft, dirty, onLoad }: { versions: JobVersion[]; currentVersion?: number; draft: JobConfig | null; dirty: boolean; onLoad: (v: JobVersion) => void }) {
-  const [picked, setPicked] = useState<string[]>([]); // "draft" or a version number, newest pick last
+  const [tab, setTab] = useState<"list" | "compare">("list");
+  const [a, setA] = useState<string>();
+  const [b, setB] = useState<string>();
   const [onlyDiff, setOnlyDiff] = useState(true);
-  const toggle = (k: string) => setPicked((p) => (p.includes(k) ? p.filter((x) => x !== k) : [...p, k].slice(-2)));
   const cfgOf = (k: string): JobConfig | null => (k === "draft" ? draft : versions.find((v) => String(v.version) === k)?.config ?? null);
-  const label = (k: string) => (k === "draft" ? "編輯中" : `v${k}`);
+  const name = (k: string) => (k === "draft" ? `編輯中${dirty ? "(未儲存)" : ""}` : `v${k}`);
+  // defaults: previous version vs newest, or newest vs the form when there is only one version
+  const defA = versions[1] ? String(versions[1].version) : versions[0] ? String(versions[0].version) : "draft";
+  const defB = versions[1] ? String(versions[0].version) : "draft";
+  const ak = a ?? defA, bk = b ?? defB;
+  const compare = (x: string, y: string) => { setA(x); setB(y); setTab("compare"); };
 
-  // one pick compares against the form being edited; two picks compare each other
-  const [aKey, bKey] = picked.length === 2 ? picked : picked.length === 1 ? [picked[0], "draft"] : [undefined, undefined];
-  const A = aKey ? cfgOf(aKey) : null, B = bKey ? cfgOf(bKey) : null;
+  const A = cfgOf(ak), B = cfgOf(bk);
   let rows: { k: string; a?: string; b?: string; changed: boolean }[] = [];
-  if (A && B && aKey !== bKey) {
+  if (A && B) {
     const fa = flat(A), fb = flat(B);
     rows = Array.from(new Set([...Object.keys(fa), ...Object.keys(fb)])).map((k) => ({ k, a: fa[k], b: fb[k], changed: fa[k] !== fb[k] }));
   }
   const shown = onlyDiff ? rows.filter((r) => r.changed) : rows;
+  const options = [{ k: "draft", t: name("draft") }, ...versions.map((v) => ({ k: String(v.version), t: `v${v.version}${v.version === currentVersion ? "(目前)" : ""}` }))];
 
   return (
-    <aside className="panel side" aria-label="版本歷史">
-      <div className="sect"><h3>版本歷史</h3><span className="dim">{versions.length} 個版本</span></div>
-      <p className="dim hint">勾選 1 個版本與「編輯中」比較,勾選 2 個版本則互相比較。</p>
-      <ul className="vlist">
-        <li className={picked.includes("draft") ? "on" : ""}>
-          <label><input type="checkbox" checked={picked.includes("draft")} disabled={!draft} onChange={() => toggle("draft")} /> <b>編輯中</b>
-            <span className={`tag ${dirty ? "warnt" : ""}`}>{dirty ? "未儲存" : "同目前版本"}</span></label>
-          {!draft && <div className="dim">設定格式有誤,無法比較</div>}
-        </li>
-        {versions.map((v) => (
-          <li key={v.version} className={picked.includes(String(v.version)) ? "on" : ""}>
-            <label><input type="checkbox" checked={picked.includes(String(v.version))} onChange={() => toggle(String(v.version))} /> <b>v{v.version}</b>
-              {v.version === currentVersion && <span className="tag">目前</span>}</label>
-            <div className="dim">{ago(v.createdAt)}{v.comment ? ` · ${v.comment}` : ""}</div>
-            <button className="btn sm" onClick={() => onLoad(v)}>載入到表單</button>
-          </li>
-        ))}
-        {versions.length === 0 && <li className="dim">還沒有版本。儲存參數後會出現在這裡。</li>}
-      </ul>
-      <div className="sect">
-        <h3>比較</h3>
-        <label className="inline"><input type="checkbox" checked={onlyDiff} onChange={(e) => setOnlyDiff(e.target.checked)} /> 只看差異</label>
+    <aside className="panel side" aria-label="版本">
+      <div className="tabs" role="tablist">
+        <button role="tab" aria-selected={tab === "list"} onClick={() => setTab("list")}>版本參數 ({versions.length})</button>
+        <button role="tab" aria-selected={tab === "compare"} onClick={() => setTab("compare")}>比較</button>
       </div>
-      <div className="diff">
-        {!aKey && <div className="dim">先勾選要比較的版本。</div>}
-        {aKey && bKey && <div className="diffhead"><span className="del">{label(aKey)}</span> → <span className="add">{label(bKey)}</span></div>}
-        {aKey && (!A || !B) && <div className="dim">其中一邊的設定格式有誤,無法比較。</div>}
-        {rows.length > 0 && shown.length === 0 && <div className="dim">兩邊的參數完全相同。</div>}
-        {shown.map((r) => (
-          <div key={r.k} className={`drow ${r.changed ? "chg" : ""}`}>
-            <div className="dk">{r.k}</div>
-            {r.changed ? (<><div className="del mono">{r.a ?? "(無)"}</div><div className="add mono">{r.b ?? "(無)"}</div></>) : <div className="mono">{r.a}</div>}
+
+      {tab === "list" && (
+        <div className="vcards">
+          {versions.length === 0 && <div className="dim pad">還沒有版本。儲存參數後會出現在這裡。</div>}
+          {versions.map((v, n) => (
+            <details key={v.version} className="vcard" open>
+              <summary>
+                <b>v{v.version}</b>
+                {v.version === currentVersion && <span className="tag">目前</span>}
+                <span className="dim">{ago(v.createdAt)}</span>
+              </summary>
+              {v.comment && <div className="vcomment">{v.comment}</div>}
+              <dl className="pl">
+                {Object.entries(flat(v.config)).map(([k, val]) => (<div key={k} className="prow"><dt>{k}</dt><dd className="mono">{val}</dd></div>))}
+              </dl>
+              <div className="acts">
+                <button className="btn sm" onClick={() => onLoad(v)}>載入到表單</button>
+                {versions[n + 1] && <button className="btn sm" onClick={() => compare(String(versions[n + 1].version), String(v.version))}>與上一版比較</button>}
+                <button className="btn sm" onClick={() => compare(String(v.version), "draft")}>與編輯中比較</button>
+              </div>
+            </details>
+          ))}
+        </div>
+      )}
+
+      {tab === "compare" && (
+        <div className="vcards">
+          <div className="cmpsel">
+            <label>左<select value={ak} onChange={(e) => setA(e.target.value)}>{options.map((o) => <option key={o.k} value={o.k}>{o.t}</option>)}</select></label>
+            <span className="dim">→</span>
+            <label>右<select value={bk} onChange={(e) => setB(e.target.value)}>{options.map((o) => <option key={o.k} value={o.k}>{o.t}</option>)}</select></label>
           </div>
-        ))}
-      </div>
+          <label className="inline pad"><input type="checkbox" checked={onlyDiff} onChange={(e) => setOnlyDiff(e.target.checked)} /> 只看差異</label>
+          <div className="diff">
+            {ak === bk && <div className="dim">左右選了同一個版本。</div>}
+            {(!A || !B) && <div className="dim">編輯中的設定格式有誤,無法比較。</div>}
+            {A && B && ak !== bk && rows.every((r) => !r.changed) && <div className="dim">兩邊的參數完全相同。</div>}
+            {ak !== bk && shown.map((r) => (
+              <div key={r.k} className={`drow ${r.changed ? "chg" : ""}`}>
+                <div className="dk">{r.k}</div>
+                {r.changed ? (<><div className="del mono">{r.a ?? "(無)"}</div><div className="add mono">{r.b ?? "(無)"}</div></>) : <div className="mono">{r.a}</div>}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </aside>
   );
 }
