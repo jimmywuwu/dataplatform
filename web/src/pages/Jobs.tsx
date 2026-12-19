@@ -32,9 +32,9 @@ export default function Jobs({ param }: { param?: string }) {
     const isOpen = open.has(f.id);
     return (
       <li>
-        <div className={`tnode ${folder === f.id && !param ? "cur" : ""}`} style={{ paddingLeft: 8 + depth * 14 }}>
+        <div className={`tnode ${folder === f.id ? "cur" : ""}`} style={{ paddingLeft: 8 + depth * 14 }}>
           <button className="caret" aria-label={isOpen ? "收合" : "展開"} onClick={() => setOpen((s) => { const n = new Set(s); isOpen ? n.delete(f.id) : n.add(f.id); return n; })}>{isOpen ? "▾" : "▸"}</button>
-          <button className="tlabel" onClick={() => { setFolder(f.id); go(); }}>📁 {f.name}</button>
+          <button className="tlabel" onClick={() => { setFolder(f.id); setOpen((o) => { const n = new Set(o); n.has(f.id) ? n.delete(f.id) : n.add(f.id); return n; }); }}>📁 {f.name}</button>
         </div>
         {isOpen && <Children parent={f.id} depth={depth + 1} />}
       </li>
@@ -51,6 +51,7 @@ export default function Jobs({ param }: { param?: string }) {
     </ul>
   );
 
+  useEffect(() => { if (!param && jobs.data?.length) location.replace(`#/jobs/${jobs.data[0].id}`); }, [param, jobs.data]);
   const curFolder = (folders.data ?? []).find((f) => f.id === folder);
   const parentName = curFolder ? curFolder.name : "根目錄";
   return (
@@ -66,13 +67,14 @@ export default function Jobs({ param }: { param?: string }) {
               <button className="btn sm" onClick={() => setDlg("folder")}>＋ 資料夾</button>
               <button className="btn sm primary" onClick={() => setDlg("job")}>＋ 任務</button>
             </span>
+            {curFolder && <FolderTools key={curFolder.id} folder={curFolder} onChanged={reload} show={show} onGone={() => setFolder("")} />}
           </div>
-          <div className={`tnode ${folder === "" && !param ? "cur" : ""}`}><button className="tlabel" onClick={() => { setFolder(""); go(); }}>🗂 根目錄</button></div>
+          <div className={`tnode ${folder === "" ? "cur" : ""}`}><button className="tlabel" onClick={() => setFolder("")}>🗂 根目錄</button></div>
           <Children parent="" depth={0} />
         </aside>
         {param
           ? <JobPage key={param} id={param} folders={folders.data ?? []} onChanged={reload} show={show} />
-          : <div className="detail"><FolderView folder={curFolder} jobs={jobs.data ?? []} folders={folders.data ?? []} parent={folder} onChanged={() => { reload(); }} show={show} onPick={(id) => setFolder(id)} /></div>}
+          : <div className="detail"><section className="panel"><div className="empty">{jobs.data ? "還沒有任務。用左上角的「＋ 任務」建立第一個。" : "載入中…"}</div></section></div>}
       </div>
       {dlg && <Create kind={dlg} parent={folder} parentName={parentName} onClose={() => setDlg(null)} onDone={(id) => { setDlg(null); reload(); if (folder) setOpen((s) => new Set(s).add(folder)); if (id) go(id); show(dlg === "job" ? "任務已建立,請設定參數" : "資料夾已建立"); }} />}
       {toast}
@@ -80,40 +82,14 @@ export default function Jobs({ param }: { param?: string }) {
   );
 }
 
-function FolderView({ folder, jobs, folders, parent, onChanged, show, onPick }: { folder?: Folder; jobs: Job[]; folders: Folder[]; parent: string; onChanged: () => void; show: (m: string) => void; onPick: (id: string) => void }) {
+function FolderTools({ folder, onChanged, show, onGone }: { folder: Folder; onChanged: () => void; show: (m: string) => void; onGone: () => void }) {
   const [rename, setRename] = useState<string>();
   const [confirm, setConfirm] = useState(false);
-  const subs = folders.filter((f) => f.parentId === parent);
-  const here = jobs.filter((j) => j.folderId === parent);
-  const doRename = async () => { try { await api.renameFolder(folder!.id, rename ?? ""); setRename(undefined); onChanged(); } catch (e) { show((e as Error).message); } };
-  const doDelete = async () => { try { await api.deleteFolder(folder!.id); show("資料夾已刪除"); onPick(""); onChanged(); } catch (e) { show((e as Error).message); setConfirm(false); } };
-  return (
-    <section className="panel">
-      <div className="tools between">
-        <b>{folder ? folder.name : "根目錄"}</b>
-        {folder && (
-          <span className="row">
-            {rename === undefined
-              ? <button className="btn" onClick={() => setRename(folder.name)}>重新命名</button>
-              : <><input value={rename} onChange={(e) => setRename(e.target.value)} aria-label="新名稱" /><button className="btn primary" onClick={doRename}>儲存</button><button className="btn" onClick={() => setRename(undefined)}>取消</button></>}
-            {confirm ? <><button className="btn danger" onClick={doDelete}>確認刪除</button><button className="btn" onClick={() => setConfirm(false)}>取消</button></> : <button className="btn danger" onClick={() => setConfirm(true)}>刪除資料夾</button>}
-          </span>
-        )}
-      </div>
-      <div className="tablewrap"><table>
-        <thead><tr><th>名稱</th><th>類型</th><th>版本</th><th>擁有者</th><th>說明</th></tr></thead>
-        <tbody>
-          {subs.length + here.length === 0 && <tr><td colSpan={5} className="empty">這裡還沒有內容。用右上角的按鈕新增資料夾或任務。</td></tr>}
-          {subs.map((f) => <tr key={f.id} tabIndex={0} onClick={() => onPick(f.id)}><td>📁 {f.name}</td><td colSpan={4} className="dim">資料夾</td></tr>)}
-          {here.map((j) => (
-            <tr key={j.id} tabIndex={0} onClick={() => go(j.id)} onKeyDown={(e) => e.key === "Enter" && go(j.id)}>
-              <td className="withicon"><EngineIcon engine={engineOf(j.type)} />{j.name}</td><td><span className={`tag ${engineOf(j.type)}`}>{j.type}</span></td>
-              <td className="mono">{j.latestVersion ? `v${j.latestVersion}` : "未設定"}</td><td>{j.owner}</td><td className="wrap">{j.description}</td>
-            </tr>
-          ))}
-        </tbody></table></div>
-    </section>
-  );
+  const doRename = async () => { try { await api.renameFolder(folder.id, rename ?? ""); setRename(undefined); onChanged(); } catch (e) { show((e as Error).message); } };
+  const doDelete = async () => { try { await api.deleteFolder(folder.id); show("資料夾已刪除"); onGone(); onChanged(); } catch (e) { show((e as Error).message); setConfirm(false); } };
+  if (rename !== undefined) return <span className="row"><input value={rename} onChange={(e) => setRename(e.target.value)} aria-label="新名稱" /><button className="btn sm primary" onClick={doRename}>儲存</button><button className="btn sm" onClick={() => setRename(undefined)}>取消</button></span>;
+  if (confirm) return <span className="row"><button className="btn sm danger" onClick={doDelete}>確認刪除</button><button className="btn sm" onClick={() => setConfirm(false)}>取消</button></span>;
+  return <span className="row"><button className="btn sm" onClick={() => setRename(folder.name)}>重新命名</button><button className="btn sm danger" onClick={() => setConfirm(true)}>刪除資料夾</button></span>;
 }
 
 // ---------------- job page: settings + runs ----------------
