@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, type EngineVersion, type Folder, type Job, type JobConfig, type JobDetail, type JobVersion } from "../api";
 import { EngineIcon, ErrorBox, StateBadge, ago, duration, usePoll, useToast } from "../ui";
-import { InstanceDrawer } from "./InstanceDrawer";
+import { InstancePanel } from "./InstanceDrawer";
 
 const TYPES = [
   { v: "spark-batch", label: "Spark 批次" },
@@ -250,7 +250,7 @@ function JobPage({ id, folders, onChanged, show }: { id: string; folders: Folder
         </form>
       </section>
 
-      <RunsBelow jobName={j.name} inst={inst} show={show} />
+      <InstancePanel jobName={j.name} inst={inst} show={show} />
     </div>
     <VersionSide versions={d.versions} currentVersion={d.current?.version} draft={draft} dirty={dirty}
       onLoad={(v) => { setF({ ...toForm(f.type, v.config), type: f.type, comment: "" }); setDirty(true); show(`已載入 v${v.version} 的參數,尚未儲存`); }} />
@@ -258,28 +258,6 @@ function JobPage({ id, folders, onChanged, show }: { id: string; folders: Folder
   );
 }
 
-function RunsBelow({ jobName, inst, show }: { jobName: string; inst: ReturnType<typeof usePoll<import("../api").Instance[]>>; show: (m: string) => void }) {
-  const [sel, setSel] = useState<string>();
-  const rows = inst.data ?? [];
-  return (
-    <section className="panel">
-      <div className="sect"><h3>執行紀錄</h3><span className="dim">{jobName} · 每 3 秒更新</span></div>
-      <div className="tablewrap"><table>
-        <thead><tr><th>實例</th><th>狀態</th><th>版本</th><th>觸發</th><th>起始</th><th>耗時</th><th>資源</th></tr></thead>
-        <tbody>
-          {rows.length === 0 && <tr><td colSpan={7} className="empty">還沒有執行過。儲存參數後按「立即執行」。</td></tr>}
-          {rows.map((i) => (
-            <tr key={i.id} className={sel === i.id ? "sel" : ""} tabIndex={0} onClick={() => setSel(i.id)} onKeyDown={(e) => e.key === "Enter" && setSel(i.id)}>
-              <td className="mono">{i.id}</td><td><StateBadge state={i.state} /></td><td className="mono">v{i.version}</td>
-              <td>{i.trigger}</td><td>{ago(i.startedAt)}</td><td className="mono">{duration(i.startedAt, i.endedAt)}</td>
-              <td className="mono">{i.cpu ? `${i.cpu} core · ${i.memGiB} GiB` : "-"}</td>
-            </tr>
-          ))}
-        </tbody></table></div>
-      {sel && <InstanceDrawer id={sel} onClose={() => setSel(undefined)} onChanged={() => inst.reload()} show={show} />}
-    </section>
-  );
-}
 
 function Create({ kind, parent, parentName, onClose, onDone }: { kind: "folder" | "job"; parent: string; parentName: string; onClose: () => void; onDone: (jobId?: string) => void }) {
   const [name, setName] = useState("");
