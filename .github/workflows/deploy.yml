@@ -1,0 +1,32 @@
+name: Deploy
+# Manual CD: requires repo secret KUBE_CONFIG (base64 kubeconfig) and an environment named after the input.
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Target environment
+        type: choice
+        options: [dev, prod]
+        default: dev
+      image_tag:
+        description: Image tag (e.g. sha-abc1234 or v0.1.0)
+        required: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+      - name: Configure kubeconfig
+        run: |
+          mkdir -p ~/.kube
+          echo "${{ secrets.KUBE_CONFIG }}" | base64 -d > ~/.kube/config
+          chmod 600 ~/.kube/config
+      - name: Helm upgrade
+        run: |
+          helm upgrade --install dataplatform deploy/chart \
+            --namespace dataplatform-${{ inputs.environment }} --create-namespace \
+            --set image.tag=${{ inputs.image_tag }} \
+            --atomic --timeout 5m
