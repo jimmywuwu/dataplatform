@@ -21,6 +21,11 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 
 func writeErr(w http.ResponseWriter, err error) {
 	code := http.StatusInternalServerError
+	var ae *apiError
+	if errors.As(err, &ae) {
+		writeJSON(w, ae.code, map[string]string{"error": ae.msg})
+		return
+	}
 	switch {
 	case errors.Is(err, ErrNotFound):
 		code = http.StatusNotFound
@@ -33,27 +38,19 @@ func writeErr(w http.ResponseWriter, err error) {
 func (s *Server) Routes(mux *http.ServeMux) {
 	s.filesRoutes(mux)
 	mux.HandleFunc("GET /api/v1/jobs", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 200, s.Store.ListJobs()) })
+	s.workspaceRoutes(mux)
 	mux.HandleFunc("POST /api/v1/jobs", func(w http.ResponseWriter, r *http.Request) {
 		var j Job
 		if err := json.NewDecoder(r.Body).Decode(&j); err != nil || strings.TrimSpace(j.Name) == "" {
 			writeJSON(w, 400, map[string]string{"error": "name is required"})
 			return
 		}
-		switch j.Type {
-		case "spark-batch", "flink-streaming", "flink-batch":
-		default:
-			writeJSON(w, 400, map[string]string{"error": "type must be spark-batch, flink-streaming or flink-batch"})
-			return
-		}
-		writeJSON(w, 201, s.Store.CreateJob(j))
-	})
-	mux.HandleFunc("GET /api/v1/jobs/{id}", func(w http.ResponseWriter, r *http.Request) {
-		j, err := s.Store.GetJob(r.PathValue("id"))
+		created, err := s.Store.CreateJob(j)
 		if err != nil {
 			writeErr(w, err)
 			return
 		}
-		writeJSON(w, 200, j)
+		writeJSON(w, 201, created)
 	})
 	mux.HandleFunc("POST /api/v1/jobs/{id}/instances", func(w http.ResponseWriter, r *http.Request) {
 		var body struct {

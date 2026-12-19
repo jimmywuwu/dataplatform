@@ -22,6 +22,7 @@ type Job struct {
 	Name          string    `json:"name"`
 	Type          string    `json:"type"` // spark-batch | flink-streaming | flink-batch
 	Description   string    `json:"description"`
+	FolderID      string    `json:"folderId"` // "" = workspace root
 	Owner         string    `json:"owner"`
 	LatestVersion int       `json:"latestVersion"`
 	CreatedAt     time.Time `json:"createdAt"`

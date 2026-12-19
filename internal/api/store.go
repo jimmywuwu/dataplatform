@@ -14,16 +14,21 @@ var (
 )
 
 type Store struct {
-	mu        sync.Mutex
-	jobs      map[string]*Job
-	instances map[string]*Instance
-	events    map[string][]Event
-	nextInst  int
-	now       func() time.Time
+	mu          sync.Mutex
+	jobs        map[string]*Job
+	folders     map[string]*Folder
+	versions    map[string][]JobVersion
+	needsConfig map[string]bool
+	nextFolder  int
+	nextJob     int
+	instances   map[string]*Instance
+	events      map[string][]Event
+	nextInst    int
+	now         func() time.Time
 }
 
 func NewStore() *Store {
-	return &Store{jobs: map[string]*Job{}, instances: map[string]*Instance{}, events: map[string][]Event{}, nextInst: 200, now: time.Now}
+	return &Store{jobs: map[string]*Job{}, folders: map[string]*Folder{}, versions: map[string][]JobVersion{}, needsConfig: map[string]bool{}, nextJob: 100, instances: map[string]*Instance{}, events: map[string][]Event{}, nextInst: 200, now: time.Now}
 }
 
 func (s *Store) addEvent(id, msg string) {
@@ -49,16 +54,6 @@ func (s *Store) GetJob(id string) (Job, error) {
 		return Job{}, ErrNotFound
 	}
 	return *j, nil
-}
-
-func (s *Store) CreateJob(j Job) Job {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	j.ID = fmt.Sprintf("job-%04d", len(s.jobs)+1)
-	j.LatestVersion = 1
-	j.CreatedAt = s.now()
-	s.jobs[j.ID] = &j
-	return j
 }
 
 // ListInstances returns newest first, optionally filtered by engine/state/job.
@@ -92,6 +87,9 @@ func (s *Store) Submit(jobID, trigger string) (Instance, error) {
 	j, ok := s.jobs[jobID]
 	if !ok {
 		return Instance{}, ErrNotFound
+	}
+	if len(s.versions[jobID]) == 0 || s.needsConfig[jobID] {
+		return Instance{}, invalid("job has no configuration yet; save its settings before running")
 	}
 	if trigger == "" {
 		trigger = "manual"
@@ -182,4 +180,11 @@ func (s *Store) Queues() []Queue {
 		}
 	}
 	return []Queue{*qs["batch"], *qs["stream"]}
+}
+
+// NeedsConfig reports that the job's engine changed and its settings must be saved again before running.
+func (s *Store) NeedsConfig(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.needsConfig[id]
 }

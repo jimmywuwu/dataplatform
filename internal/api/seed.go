@@ -1,24 +1,42 @@
 package api
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 func ip(v int) *int { return &v }
 
 // Seed fills the store with sample data for local development.
 func (s *Store) Seed() {
 	now := s.now()
+	for _, f := range []Folder{{ID: "folder-0001", Name: "etl"}, {ID: "folder-0002", Name: "streaming"}, {ID: "folder-0003", Name: "ops"}} {
+		f := f
+		f.CreatedAt = now.Add(-30 * 24 * time.Hour)
+		s.folders[f.ID] = &f
+	}
+	s.nextFolder = 3
 	ago := func(d time.Duration) time.Time { return now.Add(-d) }
 	for _, j := range []Job{
-		{ID: "job-0001", Name: "events-to-iceberg", Type: "flink-streaming", Description: "Kafka events into Iceberg table events_raw", Owner: "jimmy", LatestVersion: 12},
-		{ID: "job-0002", Name: "daily-orders-agg", Type: "spark-batch", Description: "Daily order aggregation into orders_daily", Owner: "jimmy", LatestVersion: 7},
-		{ID: "job-0003", Name: "user-dim-rebuild", Type: "spark-batch", Description: "Rebuild user dimension table", Owner: "jimmy", LatestVersion: 3},
-		{ID: "job-0004", Name: "clickstream-sessionize", Type: "flink-streaming", Description: "Sessionize clickstream", Owner: "jimmy", LatestVersion: 5},
-		{ID: "job-0005", Name: "inventory-sync", Type: "spark-batch", Description: "Inventory sync", Owner: "jimmy", LatestVersion: 4},
-		{ID: "job-0006", Name: "fraud-signal", Type: "flink-streaming", Description: "Fraud signal detection", Owner: "jimmy", LatestVersion: 8},
+		{ID: "job-0001", FolderID: "folder-0002", Name: "events-to-iceberg", Type: "flink-streaming", Description: "Kafka events into Iceberg table events_raw", Owner: "jimmy", LatestVersion: 12},
+		{ID: "job-0002", FolderID: "folder-0001", Name: "daily-orders-agg", Type: "spark-batch", Description: "Daily order aggregation into orders_daily", Owner: "jimmy", LatestVersion: 7},
+		{ID: "job-0003", FolderID: "folder-0001", Name: "user-dim-rebuild", Type: "spark-batch", Description: "Rebuild user dimension table", Owner: "jimmy", LatestVersion: 3},
+		{ID: "job-0004", FolderID: "folder-0002", Name: "clickstream-sessionize", Type: "flink-streaming", Description: "Sessionize clickstream", Owner: "jimmy", LatestVersion: 5},
+		{ID: "job-0005", FolderID: "folder-0003", Name: "inventory-sync", Type: "spark-batch", Description: "Inventory sync", Owner: "jimmy", LatestVersion: 4},
+		{ID: "job-0006", FolderID: "folder-0002", Name: "fraud-signal", Type: "flink-streaming", Description: "Fraud signal detection", Owner: "jimmy", LatestVersion: 8},
 	} {
 		j := j
 		j.CreatedAt = ago(30 * 24 * time.Hour)
 		s.jobs[j.ID] = &j
+		cfg := JobConfig{EngineVersion: "3.5.5", ArtifactURI: "s3://spark-artifacts/jars/" + j.Name + ".jar", MainClass: "com.example." + strings.ReplaceAll(j.Name, "-", ".") + ".Main",
+			Args: []string{"--date", "${run_date}"}, Conf: map[string]string{"spark.sql.shuffle.partitions": "64"},
+			Spark: &SparkSpec{DriverCores: 1, DriverMemory: "1g", ExecutorInstances: 2, ExecutorCores: 2, ExecutorMemory: "2g"}}
+		if jobEngine(j.Type) == "flink" {
+			cfg = JobConfig{EngineVersion: "1.20", ArtifactURI: "s3://spark-artifacts/jars/" + j.Name + ".jar", MainClass: "com.example." + strings.ReplaceAll(j.Name, "-", ".") + ".Main",
+				Args: []string{}, Conf: map[string]string{"execution.checkpointing.interval": "60s"},
+				Flink: &FlinkSpec{Parallelism: 2, TaskSlots: 2, JobManagerMemory: "1g", TaskManagerMemory: "2g", UpgradeMode: "savepoint"}}
+		}
+		s.versions[j.ID] = []JobVersion{{Version: j.LatestVersion, Config: cfg, Comment: "sample configuration", CreatedAt: j.CreatedAt}}
 	}
 	end := func(d time.Duration) *time.Time { t := ago(d); return &t }
 	for _, i := range []Instance{

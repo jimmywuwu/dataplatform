@@ -1,7 +1,14 @@
 // Types mirror internal/api/types.go. Keep in sync.
 export type State = "QUEUED" | "SUBMITTED" | "RUNNING" | "UPGRADING" | "SUCCEEDED" | "FAILED" | "KILLED" | "SUSPENDED";
 
-export interface Job { id: string; name: string; type: string; description: string; owner: string; latestVersion: number; createdAt: string }
+export interface Job { id: string; name: string; type: string; description: string; owner: string; folderId: string; latestVersion: number; createdAt: string }
+export interface Folder { id: string; name: string; parentId: string; createdAt: string }
+export interface SparkSpec { driverCores: number; driverMemory: string; executorInstances: number; executorCores: number; executorMemory: string }
+export interface FlinkSpec { parallelism: number; taskSlots: number; jobManagerMemory: string; taskManagerMemory: string; upgradeMode: string }
+export interface JobConfig { engineVersion: string; artifactUri: string; mainClass: string; args: string[]; conf: Record<string, string>; spark?: SparkSpec; flink?: FlinkSpec }
+export interface JobVersion { version: number; config: JobConfig; comment: string; createdAt: string }
+export interface JobDetail { job: Job; current: JobVersion | null; versions: JobVersion[] }
+export interface EngineVersion { engine: "spark" | "flink"; version: string; image: string }
 export interface Instance {
   id: string; jobId: string; jobName: string; engine: "spark" | "flink"; mode: "batch" | "streaming"; state: State;
   version: number; queue: string; trigger: string; attempt: number; cpu: number; memGiB: number;
@@ -26,9 +33,18 @@ async function req<T>(method: string, path: string, body?: unknown): Promise<T> 
 
 export const api = {
   jobs: () => req<Job[]>("GET", "/jobs"),
-  createJob: (j: { name: string; type: string; description: string }) => req<Job>("POST", "/jobs", j),
+  createJob: (j: { name: string; type: string; description: string; folderId: string }) => req<Job>("POST", "/jobs", j),
+  job: (id: string) => req<JobDetail>("GET", `/jobs/${id}`),
+  updateJob: (id: string, p: Partial<Pick<Job, "name" | "description" | "folderId" | "type">>) => req<Job>("PATCH", `/jobs/${id}`, p),
+  deleteJob: (id: string) => req<void>("DELETE", `/jobs/${id}`),
+  setConfig: (id: string, c: JobConfig, comment: string) => req<JobVersion>("PUT", `/jobs/${id}/config`, { ...c, comment }),
+  engines: () => req<EngineVersion[]>("GET", "/engines"),
+  folders: () => req<Folder[]>("GET", "/folders"),
+  createFolder: (name: string, parentId: string) => req<Folder>("POST", "/folders", { name, parentId }),
+  renameFolder: (id: string, name: string) => req<Folder>("PATCH", `/folders/${id}`, { name }),
+  deleteFolder: (id: string) => req<void>("DELETE", `/folders/${id}`),
   runJob: (id: string) => req<Instance>("POST", `/jobs/${id}/instances`, { trigger: "manual" }),
-  instances: (q: { engine?: string; state?: string } = {}) => {
+  instances: (q: { engine?: string; state?: string; jobId?: string } = {}) => {
     const p = new URLSearchParams(Object.entries(q).filter(([, v]) => v) as [string, string][]).toString();
     return req<Instance[]>("GET", "/instances" + (p ? "?" + p : ""));
   },
