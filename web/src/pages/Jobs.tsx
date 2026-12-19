@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { api, type EngineVersion, type Folder, type Job, type JobConfig, type JobDetail } from "../api";
+import { api, type EngineVersion, type Folder, type Job, type JobConfig, type JobDetail, type JobVersion } from "../api";
 import { EngineIcon, ErrorBox, StateBadge, ago, duration, usePoll, useToast } from "../ui";
 import { InstanceDrawer } from "./InstanceDrawer";
 
@@ -56,23 +56,23 @@ export default function Jobs({ param }: { param?: string }) {
   return (
     <>
       <div className="crumb">任務與流程 <span>›</span> <b>任務</b></div>
-      <div className="head">
-        <h1>任務</h1>
-        <div className="acts">
-          <button className="btn" onClick={() => setDlg("folder")}>新增資料夾</button>
-          <button className="btn primary" onClick={() => setDlg("job")}>新增任務</button>
-        </div>
-      </div>
+      <div className="head"><h1>任務</h1></div>
       <ErrorBox error={folders.error ?? jobs.error} />
-      <div className="split">
+      <div className={`split ${param ? "job" : ""}`}>
         <aside className="panel treebox" aria-label="任務目錄">
+          <div className="treetools">
+            <span className="dim" title={parentName}>新增到:{parentName}</span>
+            <span className="row">
+              <button className="btn sm" onClick={() => setDlg("folder")}>＋ 資料夾</button>
+              <button className="btn sm primary" onClick={() => setDlg("job")}>＋ 任務</button>
+            </span>
+          </div>
           <div className={`tnode ${folder === "" && !param ? "cur" : ""}`}><button className="tlabel" onClick={() => { setFolder(""); go(); }}>🗂 根目錄</button></div>
           <Children parent="" depth={0} />
         </aside>
-        <div className="detail">
-          {param ? <JobPage key={param} id={param} folders={folders.data ?? []} onChanged={reload} show={show} />
-            : <FolderView folder={curFolder} jobs={jobs.data ?? []} folders={folders.data ?? []} parent={folder} onChanged={() => { reload(); }} show={show} onPick={(id) => setFolder(id)} />}
-        </div>
+        {param
+          ? <JobPage key={param} id={param} folders={folders.data ?? []} onChanged={reload} show={show} />
+          : <div className="detail"><FolderView folder={curFolder} jobs={jobs.data ?? []} folders={folders.data ?? []} parent={folder} onChanged={() => { reload(); }} show={show} onPick={(id) => setFolder(id)} /></div>}
       </div>
       {dlg && <Create kind={dlg} parent={folder} parentName={parentName} onClose={() => setDlg(null)} onDone={(id) => { setDlg(null); reload(); if (folder) setOpen((s) => new Set(s).add(folder)); if (id) go(id); show(dlg === "job" ? "任務已建立,請設定參數" : "資料夾已建立"); }} />}
       {toast}
@@ -193,8 +193,10 @@ function JobPage({ id, folders, onChanged, show }: { id: string; folders: Folder
   if (!d) return <><ErrorBox error={err} /><div className="empty">載入中…</div></>;
   const j = d.job;
   const unsaved = !d.current;
+  const draft = (() => { try { return toConfig(f); } catch { return null; } })();
   return (
     <>
+    <div className="detail">
       <section className="panel">
         <div className="jobhead">
           <div>
@@ -214,12 +216,6 @@ function JobPage({ id, folders, onChanged, show }: { id: string; folders: Folder
 
       <section className="panel">
         <div className="sect"><h3>參數設定</h3>
-          {d.versions.length > 0 && (
-            <label className="inline">載入歷史版本
-              <select value="" onChange={(e) => { const v = d.versions.find((x) => String(x.version) === e.target.value); if (v) { setF({ ...toForm(f.type, v.config), type: f.type, comment: "" }); setDirty(true); } }} aria-label="載入歷史版本">
-                <option value="">選擇…</option>{d.versions.map((v) => <option key={v.version} value={v.version}>v{v.version} · {ago(v.createdAt)}{v.comment ? ` · ${v.comment}` : ""}</option>)}
-              </select>
-            </label>)}
         </div>
         <form className="form" onSubmit={(e) => { e.preventDefault(); save(); }}>
           <label>任務類型
@@ -279,6 +275,9 @@ function JobPage({ id, folders, onChanged, show }: { id: string; folders: Folder
       </section>
 
       <RunsBelow jobName={j.name} inst={inst} show={show} />
+    </div>
+    <VersionSide versions={d.versions} currentVersion={d.current?.version} draft={draft} dirty={dirty}
+      onLoad={(v) => { setF({ ...toForm(f.type, v.config), type: f.type, comment: "" }); setDirty(true); show(`已載入 v${v.version} 的參數,尚未儲存`); }} />
     </>
   );
 }
@@ -333,5 +332,72 @@ function Create({ kind, parent, parentName, onClose, onDone }: { kind: "folder" 
         <div className="acts end"><button type="button" className="btn" onClick={onClose}>取消</button><button className="btn primary">建立</button></div>
       </form>
     </>
+  );
+}
+
+// ---------------- version side panel: pick, load and compare parameters ----------------
+
+function flat(c: JobConfig): Record<string, string> {
+  const o: Record<string, string> = { "引擎版本": c.engineVersion, "程式檔案": c.artifactUri, "主類別": c.mainClass || "-", "啟動參數": c.args.join(" ") || "-" };
+  Object.entries(c.conf).forEach(([k, v]) => { o[`conf: ${k}`] = v; });
+  if (c.spark) Object.entries({ "Driver 核心": c.spark.driverCores, "Driver 記憶體": c.spark.driverMemory, "Executor 數量": c.spark.executorInstances, "Executor 核心": c.spark.executorCores, "Executor 記憶體": c.spark.executorMemory }).forEach(([k, v]) => { o[k] = String(v); });
+  if (c.flink) Object.entries({ "Parallelism": c.flink.parallelism, "Task slots": c.flink.taskSlots, "JobManager 記憶體": c.flink.jobManagerMemory, "TaskManager 記憶體": c.flink.taskManagerMemory, "升級模式": c.flink.upgradeMode }).forEach(([k, v]) => { o[k] = String(v); });
+  return o;
+}
+
+function VersionSide({ versions, currentVersion, draft, dirty, onLoad }: { versions: JobVersion[]; currentVersion?: number; draft: JobConfig | null; dirty: boolean; onLoad: (v: JobVersion) => void }) {
+  const [picked, setPicked] = useState<string[]>([]); // "draft" or a version number, newest pick last
+  const [onlyDiff, setOnlyDiff] = useState(true);
+  const toggle = (k: string) => setPicked((p) => (p.includes(k) ? p.filter((x) => x !== k) : [...p, k].slice(-2)));
+  const cfgOf = (k: string): JobConfig | null => (k === "draft" ? draft : versions.find((v) => String(v.version) === k)?.config ?? null);
+  const label = (k: string) => (k === "draft" ? "編輯中" : `v${k}`);
+
+  // one pick compares against the form being edited; two picks compare each other
+  const [aKey, bKey] = picked.length === 2 ? picked : picked.length === 1 ? [picked[0], "draft"] : [undefined, undefined];
+  const A = aKey ? cfgOf(aKey) : null, B = bKey ? cfgOf(bKey) : null;
+  let rows: { k: string; a?: string; b?: string; changed: boolean }[] = [];
+  if (A && B && aKey !== bKey) {
+    const fa = flat(A), fb = flat(B);
+    rows = Array.from(new Set([...Object.keys(fa), ...Object.keys(fb)])).map((k) => ({ k, a: fa[k], b: fb[k], changed: fa[k] !== fb[k] }));
+  }
+  const shown = onlyDiff ? rows.filter((r) => r.changed) : rows;
+
+  return (
+    <aside className="panel side" aria-label="版本歷史">
+      <div className="sect"><h3>版本歷史</h3><span className="dim">{versions.length} 個版本</span></div>
+      <p className="dim hint">勾選 1 個版本與「編輯中」比較,勾選 2 個版本則互相比較。</p>
+      <ul className="vlist">
+        <li className={picked.includes("draft") ? "on" : ""}>
+          <label><input type="checkbox" checked={picked.includes("draft")} disabled={!draft} onChange={() => toggle("draft")} /> <b>編輯中</b>
+            <span className={`tag ${dirty ? "warnt" : ""}`}>{dirty ? "未儲存" : "同目前版本"}</span></label>
+          {!draft && <div className="dim">設定格式有誤,無法比較</div>}
+        </li>
+        {versions.map((v) => (
+          <li key={v.version} className={picked.includes(String(v.version)) ? "on" : ""}>
+            <label><input type="checkbox" checked={picked.includes(String(v.version))} onChange={() => toggle(String(v.version))} /> <b>v{v.version}</b>
+              {v.version === currentVersion && <span className="tag">目前</span>}</label>
+            <div className="dim">{ago(v.createdAt)}{v.comment ? ` · ${v.comment}` : ""}</div>
+            <button className="btn sm" onClick={() => onLoad(v)}>載入到表單</button>
+          </li>
+        ))}
+        {versions.length === 0 && <li className="dim">還沒有版本。儲存參數後會出現在這裡。</li>}
+      </ul>
+      <div className="sect">
+        <h3>比較</h3>
+        <label className="inline"><input type="checkbox" checked={onlyDiff} onChange={(e) => setOnlyDiff(e.target.checked)} /> 只看差異</label>
+      </div>
+      <div className="diff">
+        {!aKey && <div className="dim">先勾選要比較的版本。</div>}
+        {aKey && bKey && <div className="diffhead"><span className="del">{label(aKey)}</span> → <span className="add">{label(bKey)}</span></div>}
+        {aKey && (!A || !B) && <div className="dim">其中一邊的設定格式有誤,無法比較。</div>}
+        {rows.length > 0 && shown.length === 0 && <div className="dim">兩邊的參數完全相同。</div>}
+        {shown.map((r) => (
+          <div key={r.k} className={`drow ${r.changed ? "chg" : ""}`}>
+            <div className="dk">{r.k}</div>
+            {r.changed ? (<><div className="del mono">{r.a ?? "(無)"}</div><div className="add mono">{r.b ?? "(無)"}</div></>) : <div className="mono">{r.a}</div>}
+          </div>
+        ))}
+      </div>
+    </aside>
   );
 }
