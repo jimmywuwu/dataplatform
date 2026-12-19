@@ -4,6 +4,8 @@ import (
 	"log"
 	"net/http"
 	"os"
+
+	"github.com/jimmywuwu/dataplatform/internal/api"
 )
 
 func newMux() *http.ServeMux {
@@ -12,6 +14,11 @@ func newMux() *http.ServeMux {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ok"))
 	})
+	store := api.NewStore()
+	if os.Getenv("SEED") != "false" {
+		store.Seed()
+	}
+	(&api.Server{Store: store}).Routes(mux)
 	return mux
 }
 
