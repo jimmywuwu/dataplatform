@@ -30,3 +30,24 @@ The API then turns each job version into a `SparkApplication` / `FlinkDeployment
 Optional: `K8S_S3_ENDPOINT` (in-cluster S3 URL, default `http://s3.dp-infra.svc.cluster.local:9000`).
 
 Set `API_URL` to point the UI at another API address. The SQL endpoint is a stub until Trino is wired.
+
+## MCP server (let other agents operate jobs)
+
+`cmd/mcp` exposes the platform to any MCP client. It is a thin client of the REST API, so the API's validation and guardrails apply.
+
+| Tool | Kind |
+|---|---|
+| `list_jobs`, `get_job`, `list_instances`, `get_instance`, `get_logs` (`app` / `submit`), `get_ui_link`, `list_engines`, `list_files` | read |
+| `run_job`, `restart_instance`, `trigger_savepoint` | write |
+| `stop_instance` | write (marked destructive) |
+
+Environment: `DP_API_URL` (default `http://127.0.0.1:18080`), `DP_PUBLIC_URL` (base for UI links), `DP_API_TOKEN` (optional bearer for the API), `MCP_READ_ONLY=true` or `-read-only` (registers read tools only).
+
+```bash
+# local agent over stdio, e.g. Claude Code
+claude mcp add dataplatform -- go run ./cmd/mcp            # add -read-only for observe-only access
+# remote agents over streamable HTTP (a token of 16+ characters is mandatory)
+MCP_TOKEN=$(openssl rand -hex 16) go run ./cmd/mcp -http :18090   # endpoint: /mcp, header: Authorization: Bearer <token>
+```
+
+The platform API itself has no authentication yet. Keep the MCP HTTP endpoint behind the token and do not expose the API port to untrusted networks.
