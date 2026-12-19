@@ -18,7 +18,20 @@ func newMux() *http.ServeMux {
 	if os.Getenv("SEED") != "false" {
 		store.Seed()
 	}
-	(&api.Server{Store: store}).Routes(mux)
+	srv := &api.Server{Store: store}
+	if ep := os.Getenv("S3_ENDPOINT"); ep != "" {
+		bucket := os.Getenv("S3_BUCKET")
+		if bucket == "" {
+			bucket = "spark-artifacts"
+		}
+		fs, err := api.NewS3Store(ep, os.Getenv("S3_ACCESS_KEY"), os.Getenv("S3_SECRET_KEY"), bucket, os.Getenv("S3_USE_SSL") == "true")
+		if err != nil {
+			log.Fatalf("object storage: %v", err)
+		}
+		srv.Files = fs
+		log.Printf("artifact storage: s3://%s via %s", bucket, ep)
+	}
+	srv.Routes(mux)
 	return mux
 }
 

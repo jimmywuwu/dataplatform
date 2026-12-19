@@ -3,15 +3,17 @@ import Runs from "./pages/Runs";
 import Compute from "./pages/Compute";
 import Catalog from "./pages/Catalog";
 import Sql from "./pages/Sql";
+import Files from "./pages/Files";
 
 const NAV = [
+  { sec: "工作區", items: [{ id: "files", label: "檔案", icon: "M3 2.5h6l4 4v7H3zM9 2.5v4h4" }] },
   { sec: "資料", items: [{ id: "catalog", label: "目錄", icon: "M8 2c3 0 5 .9 5 2s-2 2-5 2-5-.9-5-2 2-2 5-2ZM3 4v8c0 1.1 2 2 5 2s5-.9 5-2V4" }] },
   { sec: "任務與流程", items: [{ id: "runs", label: "Jobs & Pipelines", icon: "M2 3.5h12v9H2zM2 6.5h12" }] },
   { sec: "運算", items: [{ id: "compute", label: "Compute", icon: "M3 3h10v10H3zM6 6h4v4H6z" }] },
   { sec: "SQL", items: [{ id: "sql", label: "SQL Editor", icon: "M5 5 2 8l3 3M11 5l3 3-3 3M9 3.5l-2 9" }] },
 ];
 
-const PAGES: Record<string, () => JSX.Element> = { runs: Runs, catalog: Catalog, compute: Compute, sql: Sql };
+const PAGES: Record<string, () => JSX.Element> = { runs: Runs, files: Files, catalog: Catalog, compute: Compute, sql: Sql };
 
 function useRoute(): string {
   const read = () => { const h = location.hash.replace(/^#\/?/, ""); return h in PAGES ? h : "runs"; };

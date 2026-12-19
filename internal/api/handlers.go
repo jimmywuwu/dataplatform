@@ -8,7 +8,10 @@ import (
 	"time"
 )
 
-type Server struct{ Store *Store }
+type Server struct {
+	Store *Store
+	Files ObjectStore // nil when object storage is not configured
+}
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")
@@ -28,6 +31,7 @@ func writeErr(w http.ResponseWriter, err error) {
 }
 
 func (s *Server) Routes(mux *http.ServeMux) {
+	s.filesRoutes(mux)
 	mux.HandleFunc("GET /api/v1/jobs", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 200, s.Store.ListJobs()) })
 	mux.HandleFunc("POST /api/v1/jobs", func(w http.ResponseWriter, r *http.Request) {
 		var j Job
