@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -57,6 +58,10 @@ func (s *Server) Routes(mux *http.ServeMux) {
 			Trigger string `json:"trigger"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&body)
+		if err := s.checkArtifact(r.Context(), r.PathValue("id")); err != nil {
+			writeErr(w, err)
+			return
+		}
 		i, err := s.Store.Submit(r.PathValue("id"), body.Trigger)
 		if err != nil {
 			writeErr(w, err)
@@ -89,6 +94,24 @@ func (s *Server) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/instances/{id}/stop", act(s.Store.Stop))
 	mux.HandleFunc("POST /api/v1/instances/{id}/restart", act(s.Store.Restart))
 	mux.HandleFunc("POST /api/v1/instances/{id}/savepoint", act(s.Store.Savepoint))
+	mux.HandleFunc("GET /api/v1/instances/{id}/logs", func(w http.ResponseWriter, r *http.Request) {
+		i, _, err := s.Store.GetInstance(r.PathValue("id"))
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		rn := s.Store.Runner()
+		if rn == nil || i.K8sRef == "" {
+			writeJSON(w, 200, map[string]string{"logs": "", "note": "no live workload for this instance (sample data or not created yet)"})
+			return
+		}
+		logs, err := rn.Logs(r.Context(), i, 300)
+		if err != nil {
+			writeJSON(w, 200, map[string]string{"logs": "", "note": "logs are not available yet: " + err.Error()})
+			return
+		}
+		writeJSON(w, 200, map[string]string{"logs": logs})
+	})
 	mux.HandleFunc("GET /api/v1/queues", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 200, s.Store.Queues()) })
 	mux.HandleFunc("GET /api/v1/catalog/tables", func(w http.ResponseWriter, _ *http.Request) {
 		now := time.Now()
@@ -111,4 +134,28 @@ func (s *Server) Routes(mux *http.ServeMux) {
 		writeJSON(w, 200, QueryResult{Engine: "stub", Columns: []string{"order_date", "orders", "revenue"}, ElapsedMs: 5,
 			Rows: [][]string{{"2026-12-19", "1842", "76,430.20"}, {"2026-12-18", "1911", "79,812.55"}, {"2026-12-17", "1790", "74,105.10"}}})
 	})
+}
+
+// checkArtifact refuses to run a job whose artifact is missing from our bucket (fails fast instead of failing in the cluster).
+func (s *Server) checkArtifact(ctx context.Context, jobID string) error {
+	if s.Files == nil {
+		return nil
+	}
+	vs, err := s.Store.Versions(jobID)
+	if err != nil || len(vs) == 0 {
+		return nil // Submit reports the missing configuration
+	}
+	uri := vs[0].Config.ArtifactURI
+	prefix := "s3://" + s.Files.Bucket() + "/"
+	if !strings.HasPrefix(uri, prefix) {
+		return nil // external location: cannot verify here
+	}
+	ok, err := s.Files.Exists(ctx, strings.TrimPrefix(uri, prefix))
+	if err != nil {
+		return nil
+	}
+	if !ok {
+		return invalid("artifact not found: " + uri + " (upload it on the Files page)")
+	}
+	return nil
 }

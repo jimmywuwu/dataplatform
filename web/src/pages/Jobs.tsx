@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, type EngineVersion, type Folder, type Job, type JobConfig, type JobDetail } from "../api";
-import { ErrorBox, StateBadge, ago, duration, usePoll, useToast } from "../ui";
+import { EngineIcon, ErrorBox, StateBadge, ago, duration, usePoll, useToast } from "../ui";
 import { InstanceDrawer } from "./InstanceDrawer";
 
 const TYPES = [
@@ -45,7 +45,7 @@ export default function Jobs({ param }: { param?: string }) {
       {(kids.byParent.get(parent) ?? []).map((f) => <Node key={f.id} f={f} depth={depth} />)}
       {(kids.jobsBy.get(parent) ?? []).map((j) => (
         <li key={j.id}><div className={`tnode ${param === j.id ? "cur" : ""}`} style={{ paddingLeft: 8 + depth * 14 + 18 }}>
-          <button className="tlabel" onClick={() => go(j.id)}><span className={`dot ${engineOf(j.type)}`} />{j.name}</button>
+          <button className="tlabel" onClick={() => go(j.id)}><EngineIcon engine={engineOf(j.type)} />{j.name}</button>
         </div></li>
       ))}
     </ul>
@@ -107,7 +107,7 @@ function FolderView({ folder, jobs, folders, parent, onChanged, show, onPick }: 
           {subs.map((f) => <tr key={f.id} tabIndex={0} onClick={() => onPick(f.id)}><td>📁 {f.name}</td><td colSpan={4} className="dim">資料夾</td></tr>)}
           {here.map((j) => (
             <tr key={j.id} tabIndex={0} onClick={() => go(j.id)} onKeyDown={(e) => e.key === "Enter" && go(j.id)}>
-              <td>{j.name}</td><td><span className={`tag ${engineOf(j.type)}`}>{j.type}</span></td>
+              <td className="withicon"><EngineIcon engine={engineOf(j.type)} />{j.name}</td><td><span className={`tag ${engineOf(j.type)}`}>{j.type}</span></td>
               <td className="mono">{j.latestVersion ? `v${j.latestVersion}` : "未設定"}</td><td>{j.owner}</td><td className="wrap">{j.description}</td>
             </tr>
           ))}
@@ -198,7 +198,7 @@ function JobPage({ id, folders, onChanged, show }: { id: string; folders: Folder
       <section className="panel">
         <div className="jobhead">
           <div>
-            <h2>{j.name}</h2>
+            <h2 className="withicon"><EngineIcon engine={engineOf(j.type)} size={20} />{j.name}</h2>
             <div className="row"><span className={`tag ${engineOf(j.type)}`}>{j.type}</span><span className="dim mono">{j.id}</span>
               <span className="dim">{unsaved ? "尚未設定參數" : `目前版本 v${d.current!.version}`}</span></div>
           </div>

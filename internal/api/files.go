@@ -20,6 +20,7 @@ type FileInfo struct {
 
 // ObjectStore is the S3-compatible storage used for job artifacts (jars, PySpark files, SQL).
 type ObjectStore interface {
+	Bucket() string
 	List(ctx context.Context, prefix string) ([]FileInfo, error)
 	Exists(ctx context.Context, key string) (bool, error)
 	Put(ctx context.Context, key string, r io.Reader, size int64) error

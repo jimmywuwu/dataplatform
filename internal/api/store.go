@@ -24,6 +24,7 @@ type Store struct {
 	instances   map[string]*Instance
 	events      map[string][]Event
 	nextInst    int
+	runner      Runner
 	now         func() time.Time
 }
 
@@ -88,9 +89,11 @@ func (s *Store) Submit(jobID, trigger string) (Instance, error) {
 	if !ok {
 		return Instance{}, ErrNotFound
 	}
-	if len(s.versions[jobID]) == 0 || s.needsConfig[jobID] {
+	vs := s.versions[jobID]
+	if len(vs) == 0 || s.needsConfig[jobID] {
 		return Instance{}, invalid("job has no configuration yet; save its settings before running")
 	}
+	cur := vs[len(vs)-1]
 	if trigger == "" {
 		trigger = "manual"
 	}
@@ -106,8 +109,10 @@ func (s *Store) Submit(jobID, trigger string) (Instance, error) {
 	if mode == "streaming" {
 		q = "stream"
 	}
+	cpu, mem := estimateResources(cur.Config)
 	i := &Instance{ID: fmt.Sprintf("inst-%04d", s.nextInst), JobID: j.ID, JobName: j.Name, Engine: engine, Mode: mode,
-		State: StateQueued, Version: j.LatestVersion, Queue: q, Trigger: trigger, Attempt: 1, StartedAt: s.now(), Message: "waiting for queue admission"}
+		State: StateQueued, Version: cur.Version, Queue: q, Trigger: trigger, Attempt: 1, CPU: cpu, MemGiB: mem,
+		StartedAt: s.now(), Message: "waiting for queue admission", managed: s.runner != nil}
 	s.instances[i.ID] = i
 	s.addEvent(i.ID, fmt.Sprintf("submitted by %s, version v%d", trigger, i.Version))
 	return *i, nil
@@ -118,8 +123,17 @@ func (s *Store) Stop(id string) (Instance, error) {
 		if i.State != StateRunning && i.State != StateQueued && i.State != StateSubmitted {
 			return ErrConflict
 		}
+		// A running Flink workload is suspended by the reconciler (keeps its state); everything else is killed.
+		if i.managed && i.Engine == "flink" && i.K8sRef != "" {
+			i.pending, i.Message = "stop", "suspending..."
+			s.addEvent(id, "stop requested (suspend)")
+			return nil
+		}
 		t := s.now()
 		i.State, i.CPU, i.MemGiB, i.EndedAt, i.Message = StateKilled, 0, 0, &t, "stopped by user"
+		if i.managed {
+			i.pending = "stop"
+		}
 		s.addEvent(id, "stopped by user")
 		return nil
 	})
@@ -132,7 +146,14 @@ func (s *Store) Restart(id string) (Instance, error) {
 		default:
 			return ErrConflict
 		}
+		wasSuspended := i.State == StateSuspended
 		i.State, i.Attempt, i.EndedAt, i.Message = StateQueued, i.Attempt+1, nil, "waiting for queue admission"
+		if i.managed {
+			i.pending = "restart"
+			if wasSuspended && i.Engine == "flink" && i.K8sRef != "" {
+				i.pending = "resume"
+			}
+		}
 		s.addEvent(id, fmt.Sprintf("re-submitted, attempt %d", i.Attempt))
 		return nil
 	})
@@ -142,6 +163,11 @@ func (s *Store) Savepoint(id string) (Instance, error) {
 	return s.transition(id, func(i *Instance) error {
 		if i.Engine != "flink" || i.State != StateRunning {
 			return ErrConflict
+		}
+		if i.managed {
+			i.pending = "savepoint"
+			s.addEvent(id, "savepoint requested")
+			return nil
 		}
 		i.Savepoint = "sp-" + s.now().Format("20060102-150405")
 		s.addEvent(id, "savepoint "+i.Savepoint+" triggered")

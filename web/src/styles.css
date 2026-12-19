@@ -155,3 +155,10 @@ fieldset{border:1px solid var(--line);border-radius:4px;margin:0;padding:12px}
 legend{color:var(--ink-2);padding:0 6px}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
 .form .alert{margin:0}
+pre.log{margin:0;background:var(--surface-2);border:1px solid var(--line);border-radius:4px;padding:10px 12px;font:12px/1.55 var(--mono);overflow:auto;max-height:60vh;white-space:pre-wrap;word-break:break-all}
+
+.eicon{flex:none;display:inline-block;vertical-align:-3px}
+.tlabel .eicon{margin-right:8px;vertical-align:-3px}
+.withicon{display:flex;align-items:center;gap:8px}
+td.withicon{display:table-cell}td.withicon .eicon{margin-right:8px}
+img.eicon{object-fit:contain}

@@ -64,3 +64,5 @@ func (s *S3Store) Get(ctx context.Context, key string) (io.ReadCloser, error) {
 func (s *S3Store) Delete(ctx context.Context, key string) error {
 	return s.c.RemoveObject(ctx, s.bucket, key, minio.RemoveObjectOptions{})
 }
+
+func (s *S3Store) Bucket() string { return s.bucket }

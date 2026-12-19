@@ -8,11 +8,11 @@ export interface FlinkSpec { parallelism: number; taskSlots: number; jobManagerM
 export interface JobConfig { engineVersion: string; artifactUri: string; mainClass: string; args: string[]; conf: Record<string, string>; spark?: SparkSpec; flink?: FlinkSpec }
 export interface JobVersion { version: number; config: JobConfig; comment: string; createdAt: string }
 export interface JobDetail { job: Job; current: JobVersion | null; versions: JobVersion[] }
-export interface EngineVersion { engine: "spark" | "flink"; version: string; image: string }
+export interface EngineVersion { engine: "spark" | "flink"; version: string; image: string; patch: string }
 export interface Instance {
   id: string; jobId: string; jobName: string; engine: "spark" | "flink"; mode: "batch" | "streaming"; state: State;
   version: number; queue: string; trigger: string; attempt: number; cpu: number; memGiB: number;
-  progress?: number; message?: string; savepoint?: string; startedAt: string; endedAt?: string;
+  progress?: number; message?: string; savepoint?: string; k8sRef?: string; startedAt: string; endedAt?: string;
 }
 export interface InstanceEvent { time: string; message: string }
 export interface Queue { name: string; cpuQuota: number; cpuUsed: number; memQuotaGiB: number; memUsedGiB: number; pending: number }
@@ -49,6 +49,7 @@ export const api = {
     return req<Instance[]>("GET", "/instances" + (p ? "?" + p : ""));
   },
   instance: (id: string) => req<{ instance: Instance; events: InstanceEvent[] }>("GET", `/instances/${id}`),
+  logs: (id: string) => req<{ logs: string; note?: string }>("GET", `/instances/${id}/logs`),
   act: (id: string, a: "stop" | "restart" | "savepoint") => req<Instance>("POST", `/instances/${id}/${a}`),
   queues: () => req<Queue[]>("GET", "/queues"),
   tables: () => req<Table[]>("GET", "/catalog/tables"),

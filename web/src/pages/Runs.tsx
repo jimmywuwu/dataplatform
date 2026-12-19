@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { api } from "../api";
-import { ErrorBox, StateBadge, STATE_LABEL, ago, duration, usePoll, useToast } from "../ui";
+import { EngineIcon, ErrorBox, StateBadge, STATE_LABEL, ago, duration, usePoll, useToast } from "../ui";
 import { InstanceDrawer } from "./InstanceDrawer";
 
 /** All instances across jobs. */
@@ -35,7 +35,7 @@ export default function Runs() {
               {rows.length === 0 && <tr><td colSpan={9} className="empty">沒有符合條件的實例</td></tr>}
               {rows.map((i) => (
                 <tr key={i.id} className={sel === i.id ? "sel" : ""} tabIndex={0} onClick={() => setSel(i.id)} onKeyDown={(e) => e.key === "Enter" && setSel(i.id)}>
-                  <td className="mono">{i.id}</td><td>{i.jobName}</td>
+                  <td className="mono">{i.id}</td><td className="withicon"><EngineIcon engine={i.engine} />{i.jobName}</td>
                   <td><span className={`tag ${i.engine}`}>{i.engine} · {i.mode === "batch" ? "批次" : "串流"}</span></td>
                   <td><StateBadge state={i.state} /></td>
                   <td className="mono">v{i.version}</td><td>{i.queue}</td><td>{i.trigger}</td>

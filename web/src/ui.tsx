@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { State } from "./api";
+import sparkLogo from "./assets/spark.png";
+import flinkLogo from "./assets/flink.png";
 
 export const STATE_LABEL: Record<State, string> = {
   RUNNING: "執行中", QUEUED: "排隊中", SUBMITTED: "已提交", UPGRADING: "升級中",
@@ -80,3 +82,9 @@ export function ErrorBox({ error }: { error?: string }) {
   if (!error) return null;
   return <div className="alert bad">無法連線到 Platform API:{error}。請確認後端已啟動(go run ./cmd/api)。</div>;
 }
+
+/** Official Apache Spark and Apache Flink marks (images from spark.apache.org / flink.apache.org). */
+export function EngineIcon({ engine, size = 16 }: { engine: "spark" | "flink"; size?: number }) {
+  return <img className="eicon" src={engine === "spark" ? sparkLogo : flinkLogo} width={size} height={size} alt={engine === "spark" ? "Apache Spark" : "Apache Flink"} title={engine === "spark" ? "Apache Spark" : "Apache Flink"} />;
+}
+export const engineOfType = (t: string): "spark" | "flink" => (t.startsWith("flink") ? "flink" : "spark");

@@ -24,4 +24,9 @@ PORT=18080 go run ./cmd/api
 ```
 Without `S3_ENDPOINT` the file endpoints return 503. Set `S3_USE_SSL=true` for AWS S3.
 
+### Running jobs on Kubernetes
+Add `K8S_ENABLED=true K8S_NAMESPACE=default K8S_CONTEXT=kind-dataplatform` to the API environment (with the S3 variables above).
+The API then turns each job version into a `SparkApplication` / `FlinkDeployment`, downloads the artifact from S3 in an init container, and a reconciler mirrors the cluster status back every 2 s. Instances created this way are real; the seeded sample instances are not touched. Requires the Spark and Flink operators (see `examples/`) and a `dp-s3-credentials` secret, which the API creates from `S3_ACCESS_KEY` / `S3_SECRET_KEY`.
+Optional: `K8S_S3_ENDPOINT` (in-cluster S3 URL, default `http://s3.dp-infra.svc.cluster.local:9000`).
+
 Set `API_URL` to point the UI at another API address. The SQL endpoint is a stub until Trino is wired.

@@ -15,6 +15,8 @@ import (
 
 type memStore struct{ m map[string][]byte }
 
+func (f *memStore) Bucket() string { return "b" }
+
 func (f *memStore) List(_ context.Context, prefix string) ([]FileInfo, error) {
 	var out []FileInfo
 	for k, v := range f.m {

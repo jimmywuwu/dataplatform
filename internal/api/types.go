@@ -44,8 +44,12 @@ type Instance struct {
 	Progress  *int       `json:"progress,omitempty"`
 	Message   string     `json:"message,omitempty"`
 	Savepoint string     `json:"savepoint,omitempty"`
+	K8sRef    string     `json:"k8sRef,omitempty"` // name of the SparkApplication / FlinkDeployment
 	StartedAt time.Time  `json:"startedAt"`
 	EndedAt   *time.Time `json:"endedAt,omitempty"`
+
+	managed bool   // backed by a real workload (reconciled against the cluster)
+	pending string // action for the reconciler: stop | restart | resume | savepoint
 }
 
 type Event struct {

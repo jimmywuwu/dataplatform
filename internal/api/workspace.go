@@ -63,14 +63,15 @@ type JobVersion struct {
 
 type EngineVersion struct {
 	Engine  string `json:"engine"`
-	Version string `json:"version"`
-	Image   string `json:"image"`
+	Version string `json:"version"` // what users pick, e.g. 1.20
+	Image   string `json:"image"`   // pinned to a patch release
+	Patch   string `json:"patch"`   // exact release inside the image
 }
 
 // Engines is the allow-list of engine versions (and the images they map to). Only versions verified on the cluster are listed.
 var Engines = []EngineVersion{
-	{"spark", "3.5.5", "apache/spark:3.5.5"},
-	{"flink", "1.20", "flink:1.20"},
+	{"spark", "3.5.5", "apache/spark:3.5.5", "3.5.5"},
+	{"flink", "1.20", "flink:1.20.6", "1.20.6"},
 }
 
 var memRe = regexp.MustCompile(`^[1-9][0-9]*[mg]$`)
