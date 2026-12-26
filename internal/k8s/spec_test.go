@@ -161,3 +161,73 @@ func TestLastSavepointSources(t *testing.T) {
 		t.Fatal("nil status")
 	}
 }
+
+func pyVer() api.JobVersion {
+	return api.JobVersion{Version: 2, Config: api.JobConfig{
+		EngineVersion: "3.12", ArtifactURI: "s3://spark-artifacts/finance/fp.pyz", Args: []string{"ingest", "sec"},
+		Conf: map[string]string{"FP_STORE": "s3://finance", "B_VAR": "2"}, Python: &api.PythonSpec{CPU: 2, Memory: "512m", TimeoutMinutes: 30}}}
+}
+
+func TestPythonJobShape(t *testing.T) {
+	obj, err := PythonJob(testCfg, "inst-0009-abc", api.Instance{ID: "inst-0009", JobID: "job-9"}, pyVer())
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(obj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if obj["kind"] != "Job" || obj["apiVersion"] != "batch/v1" {
+		t.Fatalf("kind %v", obj["kind"])
+	}
+	spec := obj["spec"].(map[string]any)
+	if spec["backoffLimit"] != int64(0) || spec["activeDeadlineSeconds"] != int64(1800) {
+		t.Fatalf("spec %v", spec)
+	}
+	pod := spec["template"].(map[string]any)["spec"].(map[string]any)
+	c := pod["containers"].([]any)[0].(map[string]any)
+	cmd := c["command"].([]any)
+	if c["image"] != "dataplatform/python-runtime:3.12-1" || cmd[0] != "python" || cmd[1] != "/artifacts/fp.pyz" || cmd[2] != "ingest" || cmd[3] != "sec" {
+		t.Fatalf("container %v", c)
+	}
+	lim := c["resources"].(map[string]any)["limits"].(map[string]any)
+	if lim["memory"] != "512Mi" || lim["cpu"] != "2" {
+		t.Fatalf("limits %v", lim)
+	}
+	env := c["env"].([]any)
+	if env[0].(map[string]any)["name"] != "B_VAR" || env[1].(map[string]any)["name"] != "FP_STORE" {
+		t.Fatalf("user env must come first, sorted: %v", env[:2])
+	}
+	if pod["initContainers"].([]any)[0].(map[string]any)["name"] != "fetch-artifact" {
+		t.Fatal("artifact must be downloaded by the init container")
+	}
+	if strings.Contains(string(raw), "dev-s3-secret") {
+		t.Fatal("credentials must never be embedded")
+	}
+	v := pyVer()
+	v.Config.ArtifactURI = "s3://b/app.jar"
+	if _, err := PythonJob(testCfg, "r", api.Instance{ID: "i"}, v); err == nil {
+		t.Fatal("jar must be rejected")
+	}
+}
+
+func TestMapJob(t *testing.T) {
+	cases := []struct {
+		status map[string]any
+		want   api.State
+	}{
+		{map[string]any{}, api.StateSubmitted},
+		{map[string]any{"active": int64(1), "ready": int64(0)}, api.StateSubmitted},
+		{map[string]any{"active": int64(1), "ready": int64(1)}, api.StateRunning},
+		{map[string]any{"succeeded": int64(1), "conditions": []any{map[string]any{"type": "Complete", "status": "True"}}}, api.StateSucceeded},
+		{map[string]any{"conditions": []any{map[string]any{"type": "Failed", "status": "True", "reason": "DeadlineExceeded", "message": "too slow"}}}, api.StateFailed},
+	}
+	for n, c := range cases {
+		if got, _ := MapJob(c.status); got != c.want {
+			t.Fatalf("case %d: got %s want %s", n, got, c.want)
+		}
+	}
+	if _, msg := MapJob(cases[4].status); msg != "DeadlineExceeded: too slow" {
+		t.Fatalf("failure message %q", msg)
+	}
+}

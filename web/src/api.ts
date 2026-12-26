@@ -5,12 +5,14 @@ export interface Job { id: string; name: string; type: string; description: stri
 export interface Folder { id: string; name: string; parentId: string; createdAt: string }
 export interface SparkSpec { driverCores: number; driverMemory: string; executorInstances: number; executorCores: number; executorMemory: string }
 export interface FlinkSpec { parallelism: number; taskSlots: number; jobManagerMemory: string; taskManagerMemory: string; upgradeMode: string }
-export interface JobConfig { engineVersion: string; artifactUri: string; mainClass: string; args: string[]; conf: Record<string, string>; spark?: SparkSpec; flink?: FlinkSpec }
+export interface PythonSpec { cpu: number; memory: string; timeoutMinutes: number }
+export type Engine = "spark" | "flink" | "python";
+export interface JobConfig { engineVersion: string; artifactUri: string; mainClass: string; args: string[]; conf: Record<string, string>; spark?: SparkSpec; flink?: FlinkSpec; python?: PythonSpec }
 export interface JobVersion { version: number; config: JobConfig; comment: string; createdAt: string }
 export interface JobDetail { job: Job; current: JobVersion | null; versions: JobVersion[] }
-export interface EngineVersion { engine: "spark" | "flink"; version: string; image: string; patch: string }
+export interface EngineVersion { engine: Engine; version: string; image: string; patch: string }
 export interface Instance {
-  id: string; jobId: string; jobName: string; engine: "spark" | "flink"; mode: "batch" | "streaming"; state: State;
+  id: string; jobId: string; jobName: string; engine: Engine; mode: "batch" | "streaming"; state: State;
   version: number; queue: string; trigger: string; attempt: number; cpu: number; memGiB: number;
   progress?: number; message?: string; savepoint?: string; k8sRef?: string; startedAt: string; endedAt?: string;
 }

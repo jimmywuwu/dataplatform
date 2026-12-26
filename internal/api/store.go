@@ -104,6 +104,8 @@ func (s *Store) Submit(jobID, trigger string) (Instance, error) {
 		engine, mode = "flink", "streaming"
 	case "flink-batch":
 		engine = "flink"
+	case "python-batch":
+		engine = "python"
 	}
 	q := "batch"
 	if mode == "streaming" {

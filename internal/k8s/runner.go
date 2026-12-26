@@ -32,6 +32,7 @@ import (
 var (
 	sparkGVR = schema.GroupVersionResource{Group: "sparkoperator.k8s.io", Version: "v1beta2", Resource: "sparkapplications"}
 	flinkGVR = schema.GroupVersionResource{Group: "flink.apache.org", Version: "v1beta1", Resource: "flinkdeployments"}
+	jobGVR   = schema.GroupVersionResource{Group: "batch", Version: "v1", Resource: "jobs"}
 )
 
 // Runner implements api.Runner against a real cluster.
@@ -90,10 +91,24 @@ func (r *Runner) ensureSecret(ctx context.Context, ak, sk string) error {
 }
 
 func gvrFor(i api.Instance) schema.GroupVersionResource {
-	if i.Engine == "flink" {
+	switch i.Engine {
+	case "flink":
 		return flinkGVR
+	case "python":
+		return jobGVR
 	}
 	return sparkGVR
+}
+
+// mapStatus converts the workload status of any engine into a platform state.
+func mapStatus(i api.Instance, status map[string]any) (api.State, string) {
+	switch i.Engine {
+	case "flink":
+		return MapFlink(status)
+	case "python":
+		return MapJob(status)
+	}
+	return MapSpark(status)
 }
 
 func newRef(i api.Instance) string {
@@ -106,9 +121,12 @@ func (r *Runner) Create(ctx context.Context, i api.Instance, v api.JobVersion, _
 	ref := newRef(i)
 	var obj map[string]any
 	var err error
-	if i.Engine == "flink" {
+	switch i.Engine {
+	case "flink":
 		obj, err = FlinkApp(r.cfg, ref, i, v)
-	} else {
+	case "python":
+		obj, err = PythonJob(r.cfg, ref, i, v)
+	default:
 		obj, err = SparkApp(r.cfg, ref, i, v)
 	}
 	if err != nil {
@@ -161,15 +179,18 @@ func (r *Runner) Observe(ctx context.Context, i api.Instance) (api.Observation, 
 		st, msg := MapFlink(status)
 		return api.Observation{State: st, Message: msg, Savepoint: LastSavepoint(status)}, nil
 	}
-	st, msg := MapSpark(status)
+	st, msg := mapStatus(i, status)
 	return api.Observation{State: st, Message: msg}, nil
 }
 
 func (r *Runner) driverPod(ctx context.Context, i api.Instance) (*corev1.Pod, string, error) {
 	sel := "sparkoperator.k8s.io/app-name=" + i.K8sRef + ",spark-role=driver"
 	container := "spark-kubernetes-driver"
-	if i.Engine == "flink" {
+	switch i.Engine {
+	case "flink":
 		sel, container = "app="+i.K8sRef+",component=jobmanager", "flink-main-container"
+	case "python":
+		sel, container = "job-name="+i.K8sRef, "main"
 	}
 	pods, err := r.cs.CoreV1().Pods(r.cfg.Namespace).List(ctx, metav1.ListOptions{LabelSelector: sel})
 	if err != nil {
@@ -212,10 +233,7 @@ func (r *Runner) submitLog(ctx context.Context, i api.Instance, pod *corev1.Pod)
 	var b strings.Builder
 	if o, err := r.dyn.Resource(gvrFor(i)).Namespace(r.cfg.Namespace).Get(ctx, i.K8sRef, metav1.GetOptions{}); err == nil {
 		status, _ := o.Object["status"].(map[string]any)
-		st, msg := MapSpark(status)
-		if i.Engine == "flink" {
-			st, msg = MapFlink(status)
-		}
+		st, msg := mapStatus(i, status)
 		fmt.Fprintf(&b, "== %s %s ==\nstate: %s %s\n", gvrFor(i).Resource, i.K8sRef, st, msg)
 	}
 	names := []string{i.K8sRef}
@@ -255,6 +273,9 @@ func (r *Runner) submitLog(ctx context.Context, i api.Instance, pod *corev1.Pod)
 
 // ProxyUI streams the engine web UI through the Kubernetes API server's service proxy.
 func (r *Runner) ProxyUI(ctx context.Context, i api.Instance, path, rawQuery string, w http.ResponseWriter) error {
+	if i.Engine == "python" {
+		return fmt.Errorf("python jobs have no web UI; read the application log instead")
+	}
 	svc := i.K8sRef + "-ui-svc:4040"
 	if i.Engine == "flink" {
 		svc = i.K8sRef + "-rest:8081"

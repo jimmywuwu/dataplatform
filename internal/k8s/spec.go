@@ -339,3 +339,114 @@ func sortedKeys(m map[string]any) []string {
 
 // UIBase is the public path prefix under which an instance's Spark/Flink web UI is proxied.
 func UIBase(instanceID string) string { return "/api/v1/instances/" + instanceID + "/ui" }
+
+// toQuantity converts 1g / 512m to a Kubernetes quantity (1Gi / 512Mi).
+func toQuantity(m string) string {
+	if m[len(m)-1] == 'g' {
+		return m[:len(m)-1] + "Gi"
+	}
+	return m[:len(m)-1] + "Mi"
+}
+
+// PythonJob builds a batch/v1 Job that runs `python /artifacts/<file> <args...>` in the platform's python runtime image.
+// Conf entries become environment variables; S3 credentials and endpoint are injected by the platform.
+func PythonJob(c Config, ref string, i api.Instance, v api.JobVersion) (map[string]any, error) {
+	c = c.withDefaults()
+	cfg := v.Config
+	if cfg.Python == nil {
+		return nil, fmt.Errorf("version v%d has no python resources", v.Version)
+	}
+	file, err := artifact(cfg.ArtifactURI, ".py", ".pyz")
+	if err != nil {
+		return nil, err
+	}
+	eng, err := engineInfo("python", cfg.EngineVersion)
+	if err != nil {
+		return nil, err
+	}
+	const dir = "/artifacts"
+	py := cfg.Python
+	secret := func(key string) map[string]any {
+		return map[string]any{"name": key, "valueFrom": map[string]any{"secretKeyRef": map[string]any{"name": c.SecretName, "key": key}}}
+	}
+	env := []any{}
+	for _, k := range sortedKeys(strMap(cfg.Conf)) {
+		env = append(env, map[string]any{"name": k, "value": cfg.Conf[k]})
+	}
+	env = append(env,
+		secret("AWS_ACCESS_KEY_ID"), secret("AWS_SECRET_ACCESS_KEY"),
+		map[string]any{"name": "AWS_DEFAULT_REGION", "value": "us-east-1"},
+		map[string]any{"name": "S3_ENDPOINT", "value": c.S3Endpoint},
+		map[string]any{"name": "DP_INSTANCE_ID", "value": i.ID},
+		map[string]any{"name": "DP_JOB_ID", "value": i.JobID},
+		map[string]any{"name": "DP_JOB_VERSION", "value": strconv.Itoa(v.Version)},
+		map[string]any{"name": "DP_WORKLOAD", "value": ref},
+	)
+	cmd := append([]any{"python", dir + "/" + file}, argsAny(cfg.Args)...)
+	res := map[string]any{"cpu": strconv.Itoa(py.CPU), "memory": toQuantity(py.Memory)}
+	main := map[string]any{
+		"name": "main", "image": eng.Image, "imagePullPolicy": "IfNotPresent", "command": cmd, "env": env,
+		"workingDir":   "/work",
+		"resources":    map[string]any{"requests": res, "limits": res},
+		"volumeMounts": []any{map[string]any{"name": "artifacts", "mountPath": dir}, map[string]any{"name": "work", "mountPath": "/work"}},
+	}
+	return map[string]any{
+		"apiVersion": "batch/v1", "kind": "Job",
+		"metadata": map[string]any{"name": ref, "namespace": c.Namespace, "labels": labels(i)},
+		"spec": map[string]any{
+			"backoffLimit":            int64(0), // a failed run is reported, not retried behind the user's back
+			"ttlSecondsAfterFinished": c.TTLSeconds,
+			"activeDeadlineSeconds":   int64(py.TimeoutMinutes) * 60,
+			"template": map[string]any{
+				"metadata": map[string]any{"labels": labels(i)},
+				"spec": map[string]any{
+					"restartPolicy":  "Never",
+					"initContainers": []any{fetchInit(c, cfg.ArtifactURI, file, dir)},
+					"containers":     []any{main},
+					"volumes": []any{
+						map[string]any{"name": "artifacts", "emptyDir": map[string]any{}},
+						map[string]any{"name": "work", "emptyDir": map[string]any{}},
+					},
+				},
+			},
+		},
+	}, nil
+}
+
+// MapJob converts batch/v1 Job.status into a platform state.
+func MapJob(status map[string]any) (api.State, string) {
+	if conds, ok := status["conditions"].([]any); ok {
+		for _, x := range conds {
+			cd, _ := x.(map[string]any)
+			if cd["status"] != "True" {
+				continue
+			}
+			switch cd["type"] {
+			case "Complete":
+				return api.StateSucceeded, ""
+			case "Failed":
+				msg, _ := cd["message"].(string)
+				if r, _ := cd["reason"].(string); r != "" {
+					msg = strings.TrimSpace(r + ": " + msg)
+				}
+				if msg == "" {
+					msg = "job failed"
+				}
+				return api.StateFailed, msg
+			}
+		}
+	}
+	num := func(k string) int64 {
+		switch n := status[k].(type) {
+		case int64:
+			return n
+		case float64:
+			return int64(n)
+		}
+		return 0
+	}
+	if num("ready") > 0 {
+		return api.StateRunning, ""
+	}
+	return api.StateSubmitted, ""
+}

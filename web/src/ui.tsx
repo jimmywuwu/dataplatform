@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { State } from "./api";
+import type { Engine, State } from "./api";
 import sparkLogo from "./assets/spark.png";
 import flinkLogo from "./assets/flink.png";
 
@@ -84,7 +84,8 @@ export function ErrorBox({ error }: { error?: string }) {
 }
 
 /** Official Apache Spark and Apache Flink marks (images from spark.apache.org / flink.apache.org). */
-export function EngineIcon({ engine, size = 16 }: { engine: "spark" | "flink"; size?: number }) {
+export function EngineIcon({ engine, size = 16 }: { engine: Engine; size?: number }) {
+  if (engine === "python") return <span className="eicon epy" style={{ width: size, height: size, fontSize: size * 0.55 }} title="Python (DuckDB runtime)">py</span>;
   return <img className="eicon" src={engine === "spark" ? sparkLogo : flinkLogo} width={size} height={size} alt={engine === "spark" ? "Apache Spark" : "Apache Flink"} title={engine === "spark" ? "Apache Spark" : "Apache Flink"} />;
 }
-export const engineOfType = (t: string): "spark" | "flink" => (t.startsWith("flink") ? "flink" : "spark");
+export const engineOfType = (t: string): Engine => (t.startsWith("flink") ? "flink" : t.startsWith("python") ? "python" : "spark");

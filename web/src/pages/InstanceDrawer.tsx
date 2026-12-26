@@ -77,7 +77,7 @@ function Detail({ id, tab, onChanged, show }: { id: string; tab: Exclude<Tab, "r
           <button className="btn danger sm" disabled={!live} onClick={() => act("stop")}>停止</button>
           <button className="btn sm" disabled={!done} onClick={() => act("restart")}>重新執行</button>
           {i.engine === "flink" && <button className="btn sm" disabled={i.state !== "RUNNING"} onClick={() => act("savepoint")}>觸發 Savepoint</button>}
-          {i.k8sRef && <a className={`btn sm ${uiOk ? "" : "disabled"}`} href={uiOk ? `/api/v1/instances/${id}/ui/` : undefined} target="_blank" rel="noreferrer" aria-disabled={!uiOk} title={uiOk ? "" : "只有執行中才能開啟"}>開啟 {i.engine === "flink" ? "Flink Dashboard" : "Spark UI"} ↗</a>}
+          {i.k8sRef && i.engine !== "python" && <a className={`btn sm ${uiOk ? "" : "disabled"}`} href={uiOk ? `/api/v1/instances/${id}/ui/` : undefined} target="_blank" rel="noreferrer" aria-disabled={!uiOk} title={uiOk ? "" : "只有執行中才能開啟"}>開啟 {i.engine === "flink" ? "Flink Dashboard" : "Spark UI"} ↗</a>}
         </div>
       )}
       <ErrorBox error={d.error} />

@@ -1,4 +1,4 @@
-.PHONY: fmt vet test build docker
+.PHONY: fmt vet test build docker python-runtime
 fmt:
 	gofmt -l -w .
 vet:
@@ -9,3 +9,6 @@ build:
 	go build -o bin/api ./cmd/api
 docker:
 	docker build -t dataplatform-api:dev .
+python-runtime:
+	docker build -t dataplatform/python-runtime:3.12-1 deploy/python-runtime
+	kind load docker-image dataplatform/python-runtime:3.12-1 --name dataplatform
