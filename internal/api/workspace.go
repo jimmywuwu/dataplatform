@@ -60,6 +60,7 @@ type JobConfig struct {
 	Spark         *SparkSpec        `json:"spark,omitempty"`
 	Flink         *FlinkSpec        `json:"flink,omitempty"`
 	Python        *PythonSpec       `json:"python,omitempty"`
+	Secrets       []string          `json:"secrets,omitempty"` // python only: Kubernetes secrets whose keys become environment variables
 }
 
 type JobVersion struct {
@@ -88,6 +89,9 @@ var Engines = []EngineVersion{
 const jobTypesMsg = "type must be spark-batch, flink-streaming, flink-batch or python-batch"
 
 var envKeyRe = regexp.MustCompile(`^[A-Z_][A-Z0-9_]{0,63}$`)
+
+// secretNameRe limits jobs to secrets made for jobs: without the prefix a job could read the platform's own credentials.
+var secretNameRe = regexp.MustCompile(`^job-[a-z0-9]([-a-z0-9]{0,57}[a-z0-9])?$`)
 
 // reservedEnv are environment variables the platform sets on python jobs.
 func reservedEnv(k string) bool {
@@ -165,6 +169,17 @@ func normalizeConfig(jobType string, c JobConfig) (JobConfig, error) {
 	}
 	if c.Conf == nil {
 		c.Conf = map[string]string{}
+	}
+	if eng != "python" && len(c.Secrets) > 0 {
+		return c, invalid("secrets are only supported for python jobs")
+	}
+	if len(c.Secrets) > 10 {
+		return c, invalid("at most 10 secrets")
+	}
+	for _, n := range c.Secrets {
+		if !secretNameRe.MatchString(n) {
+			return c, invalid(fmt.Sprintf("secret %q: give the name of a Kubernetes secret that starts with job- (never the value)", n))
+		}
 	}
 	if eng == "python" {
 		py := c.Python

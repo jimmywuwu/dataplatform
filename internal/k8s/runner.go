@@ -180,6 +180,18 @@ func (r *Runner) Observe(ctx context.Context, i api.Instance) (api.Observation, 
 		return api.Observation{State: st, Message: msg, Savepoint: LastSavepoint(status)}, nil
 	}
 	st, msg := mapStatus(i, status)
+	if i.Engine == "python" {
+		if st == api.StateSubmitted && i.State == api.StateRunning {
+			st = api.StateRunning // the pod is shutting down (no longer ready); the run has not gone back to waiting
+		}
+		if st == api.StateSubmitted || st == api.StateFailed {
+			if pod, _, err := r.driverPod(ctx, i); err == nil {
+				if n := PodNote(pod); n != "" {
+					msg = n
+				}
+			}
+		}
+	}
 	return api.Observation{State: st, Message: msg}, nil
 }
 

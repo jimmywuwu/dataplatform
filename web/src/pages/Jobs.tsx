@@ -100,16 +100,16 @@ interface Form {
   type: string; engineVersion: string; artifactUri: string; mainClass: string; args: string; conf: string; comment: string;
   dCores: number; dMem: string; eInst: number; eCores: number; eMem: string;
   par: number; slots: number; jm: string; tm: string; upgrade: string;
-  pyCpu: number; pyMem: string; pyTimeout: number;
+  pyCpu: number; pyMem: string; pyTimeout: number; secrets: string;
 }
 const DEFAULT: Form = { type: "spark-batch", engineVersion: "", artifactUri: "", mainClass: "", args: "", conf: "", comment: "",
   dCores: 1, dMem: "1g", eInst: 2, eCores: 1, eMem: "1g", par: 2, slots: 2, jm: "1g", tm: "1g", upgrade: "stateless",
-  pyCpu: 1, pyMem: "1g", pyTimeout: 60 };
+  pyCpu: 1, pyMem: "1g", pyTimeout: 60, secrets: "" };
 
 function toForm(type: string, c: JobConfig | undefined): Form {
   if (!c) return { ...DEFAULT, type };
   return { ...DEFAULT, type, engineVersion: c.engineVersion, artifactUri: c.artifactUri, mainClass: c.mainClass, args: c.args.join("\n"),
-    conf: Object.entries(c.conf).map(([k, v]) => `${k}=${v}`).join("\n"),
+    conf: Object.entries(c.conf).map(([k, v]) => `${k}=${v}`).join("\n"), secrets: (c.secrets ?? []).join("\n"),
     ...(c.spark ? { dCores: c.spark.driverCores, dMem: c.spark.driverMemory, eInst: c.spark.executorInstances, eCores: c.spark.executorCores, eMem: c.spark.executorMemory } : {}),
     ...(c.flink ? { par: c.flink.parallelism, slots: c.flink.taskSlots, jm: c.flink.jobManagerMemory, tm: c.flink.taskManagerMemory, upgrade: c.flink.upgradeMode } : {}),
     ...(c.python ? { pyCpu: c.python.cpu, pyMem: c.python.memory, pyTimeout: c.python.timeoutMinutes } : {}) };
@@ -122,7 +122,7 @@ function toConfig(f: Form): JobConfig {
     conf[l.slice(0, i).trim()] = l.slice(i + 1).trim();
   });
   const base = { engineVersion: f.engineVersion, artifactUri: f.artifactUri.trim(), mainClass: f.mainClass.trim(), args: f.args.split("\n").map((l) => l.trim()).filter(Boolean), conf };
-  if (engineOf(f.type) === "python") return { ...base, mainClass: "", python: { cpu: f.pyCpu, memory: f.pyMem, timeoutMinutes: f.pyTimeout } };
+  if (engineOf(f.type) === "python") return { ...base, mainClass: "", python: { cpu: f.pyCpu, memory: f.pyMem, timeoutMinutes: f.pyTimeout }, secrets: f.secrets.split("\n").map((l) => l.trim()).filter(Boolean) };
   return engineOf(f.type) === "spark"
     ? { ...base, spark: { driverCores: f.dCores, driverMemory: f.dMem, executorInstances: f.eInst, executorCores: f.eCores, executorMemory: f.eMem } }
     : { ...base, flink: { parallelism: f.par, taskSlots: f.slots, jobManagerMemory: f.jm, taskManagerMemory: f.tm, upgradeMode: f.upgrade } };
@@ -235,8 +235,12 @@ function JobPage({ id, folders, onChanged, show }: { id: string; folders: Folder
           )}
           <label className="wide">{eng === "python" ? "環境變數(每行 KEY=value)" : `進階設定(${eng === "spark" ? "Spark conf" : "Flink 設定"},每行 key=value)`}
             <textarea id="f-conf" rows={3} value={f.conf} onChange={(e) => set("conf", e.target.value)} placeholder={eng === "python" ? "FP_STORE=s3://finance-lake" : eng === "spark" ? "spark.sql.shuffle.partitions=64" : "execution.checkpointing.interval=60s"} />
-            <small>{eng === "python" ? "AWS_*、DP_*、S3_ENDPOINT 由平台注入,不可覆寫。" : "kubernetes 相關與 spark.master 由平台管理,不可覆寫。"}</small>
+            <small>{eng === "python" ? "AWS_*、DP_*、S3_ENDPOINT 由平台注入,不可覆寫。這裡的值是明文,金鑰請用下方的 Secret。" : "kubernetes 相關與 spark.master 由平台管理,不可覆寫。"}</small>
           </label>
+          {eng === "python" && <label className="wide">Secret 名稱(每行一個)
+            <textarea id="f-secrets" rows={2} value={f.secrets} onChange={(e) => set("secrets", e.target.value)} placeholder="job-finance" />
+            <small>只填 Kubernetes Secret 的名稱(以 job- 開頭),不要填值。Secret 裡的每個 key 會成為環境變數。</small>
+          </label>}
           <label className="wide">這次修改的說明(選填)<input value={f.comment} onChange={(e) => set("comment", e.target.value)} placeholder="例如:把 executor 調到 4" /></label>
           {err && <div className="alert bad wide">{err}</div>}
           <div className="acts wide end">
@@ -308,6 +312,8 @@ function Create({ kind, parent, parentName, onClose, onDone }: { kind: "folder" 
 function flat(c: JobConfig): Record<string, string> {
   const o: Record<string, string> = { "引擎版本": c.engineVersion, "程式檔案": c.artifactUri, "主類別": c.mainClass || "-", "啟動參數": c.args.join(" ") || "-" };
   Object.entries(c.conf).forEach(([k, v]) => { o[`conf: ${k}`] = v; });
+  if (c.secrets?.length) o["Secret"] = c.secrets.join(", ");
+  if (c.python) Object.entries({ "CPU": c.python.cpu, "記憶體": c.python.memory, "逾時(分鐘)": c.python.timeoutMinutes }).forEach(([k, v]) => { o[k] = String(v); });
   if (c.spark) Object.entries({ "Driver 核心": c.spark.driverCores, "Driver 記憶體": c.spark.driverMemory, "Executor 數量": c.spark.executorInstances, "Executor 核心": c.spark.executorCores, "Executor 記憶體": c.spark.executorMemory }).forEach(([k, v]) => { o[k] = String(v); });
   if (c.flink) Object.entries({ "Parallelism": c.flink.parallelism, "Task slots": c.flink.taskSlots, "JobManager 記憶體": c.flink.jobManagerMemory, "TaskManager 記憶體": c.flink.taskManagerMemory, "升級模式": c.flink.upgradeMode }).forEach(([k, v]) => { o[k] = String(v); });
   return o;

@@ -7,7 +7,7 @@ export interface SparkSpec { driverCores: number; driverMemory: string; executor
 export interface FlinkSpec { parallelism: number; taskSlots: number; jobManagerMemory: string; taskManagerMemory: string; upgradeMode: string }
 export interface PythonSpec { cpu: number; memory: string; timeoutMinutes: number }
 export type Engine = "spark" | "flink" | "python";
-export interface JobConfig { engineVersion: string; artifactUri: string; mainClass: string; args: string[]; conf: Record<string, string>; spark?: SparkSpec; flink?: FlinkSpec; python?: PythonSpec }
+export interface JobConfig { engineVersion: string; artifactUri: string; mainClass: string; args: string[]; conf: Record<string, string>; spark?: SparkSpec; flink?: FlinkSpec; python?: PythonSpec; secrets?: string[] }
 export interface JobVersion { version: number; config: JobConfig; comment: string; createdAt: string }
 export interface JobDetail { job: Job; current: JobVersion | null; versions: JobVersion[] }
 export interface EngineVersion { engine: Engine; version: string; image: string; patch: string }

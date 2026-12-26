@@ -111,7 +111,7 @@ spec:
     - {name: s3, port: 9000, targetPort: 8333}
 ---
 apiVersion: batch/v1
-kind: Job
+kind: Job  # Jobs are immutable: to add a bucket to an existing cluster, delete this Job before applying
 metadata:
   name: s3-init
   namespace: dp-infra
@@ -128,6 +128,6 @@ spec:
           command: [sh, -c]
           args:
             - |
-              for b in warehouse checkpoints spark-artifacts spark-events; do
+              for b in finance-lake warehouse checkpoints spark-artifacts spark-events; do
                 aws --endpoint-url http://s3:9000 s3api head-bucket --bucket $b 2>/dev/null || aws --endpoint-url http://s3:9000 s3 mb s3://$b || exit 1
               done

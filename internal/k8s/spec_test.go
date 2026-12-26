@@ -1,9 +1,17 @@
 package k8s
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
+
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	dynfake "k8s.io/client-go/dynamic/fake"
+	"k8s.io/client-go/kubernetes/fake"
 
 	"github.com/jimmywuwu/dataplatform/internal/api"
 )
@@ -165,7 +173,7 @@ func TestLastSavepointSources(t *testing.T) {
 func pyVer() api.JobVersion {
 	return api.JobVersion{Version: 2, Config: api.JobConfig{
 		EngineVersion: "3.12", ArtifactURI: "s3://spark-artifacts/finance/fp.pyz", Args: []string{"ingest", "sec"},
-		Conf: map[string]string{"FP_STORE": "s3://finance", "B_VAR": "2"}, Python: &api.PythonSpec{CPU: 2, Memory: "512m", TimeoutMinutes: 30}}}
+		Conf: map[string]string{"FP_STORE": "s3://finance", "B_VAR": "2"}, Secrets: []string{"job-finance"}, Python: &api.PythonSpec{CPU: 2, Memory: "512m", TimeoutMinutes: 30}}}
 }
 
 func TestPythonJobShape(t *testing.T) {
@@ -181,11 +189,17 @@ func TestPythonJobShape(t *testing.T) {
 		t.Fatalf("kind %v", obj["kind"])
 	}
 	spec := obj["spec"].(map[string]any)
-	if spec["backoffLimit"] != int64(0) || spec["activeDeadlineSeconds"] != int64(1800) {
+	if spec["backoffLimit"] != int64(0) || spec["activeDeadlineSeconds"] != int64(1800+jobDeadlineSlack) {
 		t.Fatalf("spec %v", spec)
 	}
 	pod := spec["template"].(map[string]any)["spec"].(map[string]any)
+	if pod["activeDeadlineSeconds"] != int64(1800) {
+		t.Fatal("the pod must carry the timeout, so its log survives")
+	}
 	c := pod["containers"].([]any)[0].(map[string]any)
+	if from, _ := json.Marshal(c["envFrom"]); string(from) != `[{"secretRef":{"name":"job-finance"}}]` {
+		t.Fatalf("envFrom %s", from)
+	}
 	cmd := c["command"].([]any)
 	if c["image"] != "dataplatform/python-runtime:3.12-1" || cmd[0] != "python" || cmd[1] != "/artifacts/fp.pyz" || cmd[2] != "ingest" || cmd[3] != "sec" {
 		t.Fatalf("container %v", c)
@@ -229,5 +243,43 @@ func TestMapJob(t *testing.T) {
 	}
 	if _, msg := MapJob(cases[4].status); msg != "DeadlineExceeded: too slow" {
 		t.Fatalf("failure message %q", msg)
+	}
+}
+
+func TestPodNote(t *testing.T) {
+	d := int64(1800)
+	term := func(code int32, reason string) corev1.ContainerStatus {
+		return corev1.ContainerStatus{State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: code, Reason: reason}}}
+	}
+	wait := func(reason, msg string) corev1.ContainerStatus {
+		return corev1.ContainerStatus{State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: reason, Message: msg}}}
+	}
+	main := func(cs corev1.ContainerStatus) corev1.PodStatus {
+		return corev1.PodStatus{InitContainerStatuses: []corev1.ContainerStatus{term(0, "Completed")}, ContainerStatuses: []corev1.ContainerStatus{cs}}
+	}
+	for want, st := range map[string]corev1.PodStatus{
+		"timed out after 30 minutes":                                         {Reason: "DeadlineExceeded", ContainerStatuses: []corev1.ContainerStatus{term(143, "Error")}},
+		"program failed: exit code 1":                                        main(term(1, "Error")),
+		"program failed: out of memory (OOMKilled)":                          main(term(137, "OOMKilled")),
+		"artifact download failed: exit code 2":                              {InitContainerStatuses: []corev1.ContainerStatus{term(2, "Error")}, ContainerStatuses: []corev1.ContainerStatus{wait("PodInitializing", "")}},
+		`cannot start: CreateContainerConfigError: secret "job-x" not found`: main(wait("CreateContainerConfigError", `secret "job-x" not found`)),
+		"": main(wait("PodInitializing", "")),
+	} {
+		if got := PodNote(&corev1.Pod{Spec: corev1.PodSpec{ActiveDeadlineSeconds: &d}, Status: st}); got != want {
+			t.Fatalf("got %q want %q", got, want)
+		}
+	}
+}
+
+func TestObservePythonShutdownStaysRunning(t *testing.T) {
+	job := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "batch/v1", "kind": "Job",
+		"metadata": map[string]any{"name": "r", "namespace": "default"}, "status": map[string]any{"active": int64(1), "ready": int64(0)}}}
+	r := &Runner{cfg: Config{}.withDefaults(), dyn: dynfake.NewSimpleDynamicClient(runtime.NewScheme(), job),
+		cs: fake.NewSimpleClientset(&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "p", Namespace: "default", Labels: map[string]string{"job-name": "r"}}})}
+	for _, st := range []api.State{api.StateRunning, api.StateSubmitted} {
+		o, err := r.Observe(context.Background(), api.Instance{Engine: "python", K8sRef: "r", State: st})
+		if err != nil || o.State != st {
+			t.Fatalf("from %s: %+v %v", st, o, err)
+		}
 	}
 }

@@ -29,6 +29,13 @@ Add `K8S_ENABLED=true K8S_NAMESPACE=default K8S_CONTEXT=kind-dataplatform` to th
 The API then turns each job version into a `SparkApplication` / `FlinkDeployment`, downloads the artifact from S3 in an init container, and a reconciler mirrors the cluster status back every 2 s. Instances created this way are real; the seeded sample instances are not touched. Requires the Spark and Flink operators (see `examples/`) and a `dp-s3-credentials` secret, which the API creates from `S3_ACCESS_KEY` / `S3_SECRET_KEY`.
 Optional: `K8S_S3_ENDPOINT` (in-cluster S3 URL, default `http://s3.dp-infra.svc.cluster.local:9000`).
 
+### Python jobs (`python-batch`)
+One Kubernetes Job runs `python <file.py|.pyz> <args>` in the image from `deploy/python-runtime` (`make python-runtime` builds it and loads it into kind). `conf` entries become environment variables; they are stored and shown in plain text. Put keys in a Kubernetes secret whose name starts with `job-` and list the name under `secrets`; the platform never sees the values:
+```bash
+kubectl create secret generic job-finance --from-env-file=finance.env   # KEY=value lines; keep this file out of git
+```
+A failed run is not retried. On timeout the pod is stopped but kept, so its log stays readable. There is no cron yet, and jobs live in the API's memory, so they are lost when it restarts.
+
 Set `API_URL` to point the UI at another API address. The SQL endpoint is a stub until Trino is wired.
 
 ## MCP server (let other agents operate jobs)

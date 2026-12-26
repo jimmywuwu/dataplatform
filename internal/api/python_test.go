@@ -26,6 +26,14 @@ func TestPythonJobConfigAndSubmit(t *testing.T) {
 	if put(`{"engineVersion":"3.12","artifactUri":"s3://spark-artifacts/fp.pyz","conf":{"AWS_SECRET_ACCESS_KEY":"x"}}`) != 400 {
 		t.Fatal("platform-managed env must be rejected")
 	}
+	for _, sec := range []string{`["dp-s3-credentials"]`, `["job-"]`, `["job-a","KEY=value"]`} {
+		if put(`{"engineVersion":"3.12","artifactUri":"s3://spark-artifacts/fp.pyz","secrets":`+sec+`}`) != 400 {
+			t.Fatalf("secrets %s must be rejected", sec)
+		}
+	}
+	if put(`{"engineVersion":"3.12","artifactUri":"s3://spark-artifacts/fp.pyz","secrets":["job-finance"]}`) != 200 {
+		t.Fatal("a job- secret must be accepted")
+	}
 	rec = do(m, "PUT", "/api/v1/jobs/"+j.ID+"/config", `{"engineVersion":"3.12","artifactUri":"s3://spark-artifacts/fp.pyz","args":["ingest","all"],"conf":{"FP_STORE":"s3://finance/"}}`)
 	if rec.Code != 200 {
 		t.Fatalf("config: %d %s", rec.Code, rec.Body)
