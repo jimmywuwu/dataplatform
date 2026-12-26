@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 
+	corev1 "k8s.io/api/core/v1"
+
 	"github.com/jimmywuwu/dataplatform/internal/api"
 )
 
@@ -339,3 +341,159 @@ func sortedKeys(m map[string]any) []string {
 
 // UIBase is the public path prefix under which an instance's Spark/Flink web UI is proxied.
 func UIBase(instanceID string) string { return "/api/v1/instances/" + instanceID + "/ui" }
+
+// toQuantity converts 1g / 512m to a Kubernetes quantity (1Gi / 512Mi).
+func toQuantity(m string) string {
+	if m[len(m)-1] == 'g' {
+		return m[:len(m)-1] + "Gi"
+	}
+	return m[:len(m)-1] + "Mi"
+}
+
+// jobDeadlineSlack is how much longer the Job may live than its pod. The pod's own deadline normally ends the run and
+// keeps the pod (and its log); the Job's deadline deletes the pod, so it only covers pods that never got scheduled.
+const jobDeadlineSlack = 600
+
+// PythonJob builds a batch/v1 Job that runs `python /artifacts/<file> <args...>` in the platform's python runtime image.
+// Conf entries become environment variables; S3 credentials and endpoint are injected by the platform.
+func PythonJob(c Config, ref string, i api.Instance, v api.JobVersion) (map[string]any, error) {
+	c = c.withDefaults()
+	cfg := v.Config
+	if cfg.Python == nil {
+		return nil, fmt.Errorf("version v%d has no python resources", v.Version)
+	}
+	file, err := artifact(cfg.ArtifactURI, ".py", ".pyz")
+	if err != nil {
+		return nil, err
+	}
+	eng, err := engineInfo("python", cfg.EngineVersion)
+	if err != nil {
+		return nil, err
+	}
+	const dir = "/artifacts"
+	py := cfg.Python
+	secret := func(key string) map[string]any {
+		return map[string]any{"name": key, "valueFrom": map[string]any{"secretKeyRef": map[string]any{"name": c.SecretName, "key": key}}}
+	}
+	env := []any{}
+	for _, k := range sortedKeys(strMap(cfg.Conf)) {
+		env = append(env, map[string]any{"name": k, "value": cfg.Conf[k]})
+	}
+	env = append(env,
+		secret("AWS_ACCESS_KEY_ID"), secret("AWS_SECRET_ACCESS_KEY"),
+		map[string]any{"name": "AWS_DEFAULT_REGION", "value": "us-east-1"},
+		map[string]any{"name": "S3_ENDPOINT", "value": c.S3Endpoint},
+		map[string]any{"name": "DP_INSTANCE_ID", "value": i.ID},
+		map[string]any{"name": "DP_JOB_ID", "value": i.JobID},
+		map[string]any{"name": "DP_JOB_VERSION", "value": strconv.Itoa(v.Version)},
+		map[string]any{"name": "DP_WORKLOAD", "value": ref},
+	)
+	envFrom := []any{} // entries in env win over these, so a secret cannot replace platform variables
+	for _, n := range cfg.Secrets {
+		envFrom = append(envFrom, map[string]any{"secretRef": map[string]any{"name": n}})
+	}
+	timeout := int64(py.TimeoutMinutes) * 60
+	cmd := append([]any{"python", dir + "/" + file}, argsAny(cfg.Args)...)
+	res := map[string]any{"cpu": strconv.Itoa(py.CPU), "memory": toQuantity(py.Memory)}
+	main := map[string]any{
+		"name": "main", "image": eng.Image, "imagePullPolicy": "IfNotPresent", "command": cmd, "env": env, "envFrom": envFrom,
+		"workingDir":   "/work",
+		"resources":    map[string]any{"requests": res, "limits": res},
+		"volumeMounts": []any{map[string]any{"name": "artifacts", "mountPath": dir}, map[string]any{"name": "work", "mountPath": "/work"}},
+	}
+	return map[string]any{
+		"apiVersion": "batch/v1", "kind": "Job",
+		"metadata": map[string]any{"name": ref, "namespace": c.Namespace, "labels": labels(i)},
+		"spec": map[string]any{
+			"backoffLimit":            int64(0), // a failed run is reported, not retried behind the user's back
+			"ttlSecondsAfterFinished": c.TTLSeconds,
+			"activeDeadlineSeconds":   timeout + jobDeadlineSlack,
+			"template": map[string]any{
+				"metadata": map[string]any{"labels": labels(i)},
+				"spec": map[string]any{
+					"restartPolicy":                "Never",
+					"automountServiceAccountToken": false, // the program has no business with the Kubernetes API
+					"activeDeadlineSeconds":        timeout,
+					"initContainers":               []any{fetchInit(c, cfg.ArtifactURI, file, dir)},
+					"containers":                   []any{main},
+					"volumes": []any{
+						map[string]any{"name": "artifacts", "emptyDir": map[string]any{}},
+						map[string]any{"name": "work", "emptyDir": map[string]any{}},
+					},
+				},
+			},
+		},
+	}, nil
+}
+
+// MapJob converts batch/v1 Job.status into a platform state.
+func MapJob(status map[string]any) (api.State, string) {
+	if conds, ok := status["conditions"].([]any); ok {
+		for _, x := range conds {
+			cd, _ := x.(map[string]any)
+			if cd["status"] != "True" {
+				continue
+			}
+			switch cd["type"] {
+			case "Complete":
+				return api.StateSucceeded, ""
+			case "Failed":
+				msg, _ := cd["message"].(string)
+				if r, _ := cd["reason"].(string); r != "" {
+					msg = strings.TrimSpace(r + ": " + msg)
+				}
+				if msg == "" {
+					msg = "job failed"
+				}
+				return api.StateFailed, msg
+			}
+		}
+	}
+	num := func(k string) int64 {
+		switch n := status[k].(type) {
+		case int64:
+			return n
+		case float64:
+			return int64(n)
+		}
+		return 0
+	}
+	if num("ready") > 0 {
+		return api.StateRunning, ""
+	}
+	return api.StateSubmitted, ""
+}
+
+// PodNote says in plain words why a python job's pod failed or is stuck ("" when there is nothing to say).
+// The Job itself only reports BackoffLimitExceeded.
+func PodNote(p *corev1.Pod) string {
+	if p.Status.Reason == "DeadlineExceeded" {
+		if d := p.Spec.ActiveDeadlineSeconds; d != nil {
+			return fmt.Sprintf("timed out after %d minutes", *d/60)
+		}
+		return "timed out"
+	}
+	note := func(cs corev1.ContainerStatus, failed string) string {
+		if t := cs.State.Terminated; t != nil && t.ExitCode != 0 {
+			if t.Reason == "OOMKilled" {
+				return failed + ": out of memory (OOMKilled)"
+			}
+			return fmt.Sprintf("%s: exit code %d", failed, t.ExitCode)
+		}
+		if w := cs.State.Waiting; w != nil && w.Reason != "" && w.Reason != "PodInitializing" && w.Reason != "ContainerCreating" {
+			return strings.TrimSuffix("cannot start: "+w.Reason+": "+w.Message, ": ")
+		}
+		return ""
+	}
+	for _, cs := range p.Status.InitContainerStatuses {
+		if n := note(cs, "artifact download failed"); n != "" {
+			return n
+		}
+	}
+	for _, cs := range p.Status.ContainerStatuses {
+		if n := note(cs, "program failed"); n != "" {
+			return n
+		}
+	}
+	return ""
+}

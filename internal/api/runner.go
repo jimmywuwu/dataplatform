@@ -232,6 +232,9 @@ func estimateResources(c JobConfig) (cpu, mem int) {
 		sp := c.Spark
 		return sp.DriverCores + sp.ExecutorInstances*sp.ExecutorCores, memGiB(sp.DriverMemory) + sp.ExecutorInstances*memGiB(sp.ExecutorMemory)
 	}
+	if py := c.Python; py != nil {
+		return py.CPU, memGiB(py.Memory)
+	}
 	if fl := c.Flink; fl != nil {
 		tms := (fl.Parallelism + fl.TaskSlots - 1) / fl.TaskSlots
 		return 1 + tms, memGiB(fl.JobManagerMemory) + tms*memGiB(fl.TaskManagerMemory)

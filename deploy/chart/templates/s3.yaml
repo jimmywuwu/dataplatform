@@ -1,0 +1,80 @@
+{{- if .Values.s3.enabled }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ .Release.Name }}-s3
+spec:
+  serviceName: {{ .Release.Name }}-s3
+  replicas: 1
+  selector:
+    matchLabels: {app: {{ .Release.Name }}-s3}
+  template:
+    metadata:
+      labels: {app: {{ .Release.Name }}-s3}
+    spec:
+      enableServiceLinks: false  # avoid injected S3_PORT env being parsed by weed
+      automountServiceAccountToken: false
+      containers:
+        - name: seaweedfs
+          image: chrislusf/seaweedfs@sha256:f26673b1a6c7545d8b68f70513ebe07b71d2c5d1173357039e5b679bcb5ea168
+          args: [server, -dir=/data, -s3, -s3.config=/etc/s3/s3.json, -master.volumeSizeLimitMB=1024]
+          ports: [{containerPort: 8333}]
+          readinessProbe:
+            tcpSocket: {port: 8333}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+            - {name: s3conf, mountPath: /etc/s3}
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 1Gi}
+      volumes:
+        - name: s3conf
+          secret:
+            secretName: dp-s3-credentials
+            items: [{key: s3.json, path: s3.json}]
+  volumeClaimTemplates:   # kept by Kubernetes when the release is uninstalled
+    - metadata: {name: data}
+      spec:
+        accessModes: [ReadWriteOnce]
+        {{- with .Values.s3.storageClass }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources: {requests: {storage: {{ .Values.s3.size }}}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-s3
+spec:
+  selector: {app: {{ .Release.Name }}-s3}
+  ports:
+    - {name: s3, port: 9000, targetPort: 8333}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ .Release.Name }}-s3-init
+  annotations:   # recreated on every install / upgrade, so new buckets in values.yaml just work
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  backoffLimit: 10
+  template:
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      containers:
+        - name: aws
+          image: amazon/aws-cli:2.22.0
+          env:
+            - {name: AWS_DEFAULT_REGION, value: us-east-1}
+            - {name: AWS_ENDPOINT_URL, value: {{ include "dp.s3Endpoint" . }}}
+            - {name: AWS_ACCESS_KEY_ID, valueFrom: {secretKeyRef: {name: dp-s3-credentials, key: AWS_ACCESS_KEY_ID}}}
+            - {name: AWS_SECRET_ACCESS_KEY, valueFrom: {secretKeyRef: {name: dp-s3-credentials, key: AWS_SECRET_ACCESS_KEY}}}
+          command: [sh, -c]
+          args:
+            - |
+              for b in {{ join " " .Values.s3.buckets }}; do
+                aws s3api head-bucket --bucket $b 2>/dev/null || aws s3 mb s3://$b || exit 1
+              done
+{{- end }}

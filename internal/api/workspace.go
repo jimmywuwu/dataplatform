@@ -44,6 +44,13 @@ type FlinkSpec struct {
 	UpgradeMode       string `json:"upgradeMode"` // stateless | last-state | savepoint
 }
 
+// PythonSpec sizes a python-batch job: one pod running `python <artifact> <args>`.
+type PythonSpec struct {
+	CPU            int    `json:"cpu"`
+	Memory         string `json:"memory"`
+	TimeoutMinutes int    `json:"timeoutMinutes"` // the pod is killed after this long (0 = platform default)
+}
+
 type JobConfig struct {
 	EngineVersion string            `json:"engineVersion"`
 	ArtifactURI   string            `json:"artifactUri"`
@@ -52,6 +59,8 @@ type JobConfig struct {
 	Conf          map[string]string `json:"conf"`
 	Spark         *SparkSpec        `json:"spark,omitempty"`
 	Flink         *FlinkSpec        `json:"flink,omitempty"`
+	Python        *PythonSpec       `json:"python,omitempty"`
+	Secrets       []string          `json:"secrets,omitempty"` // python only: Kubernetes secrets whose keys become environment variables
 }
 
 type JobVersion struct {
@@ -68,10 +77,34 @@ type EngineVersion struct {
 	Patch   string `json:"patch"`   // exact release inside the image
 }
 
+// SetPythonImage points the python engine at another registry's copy of the runtime image.
+func SetPythonImage(image string) {
+	for i := range Engines {
+		if Engines[i].Engine == "python" {
+			Engines[i].Image = image
+		}
+	}
+}
+
 // Engines is the allow-list of engine versions (and the images they map to). Only versions verified on the cluster are listed.
 var Engines = []EngineVersion{
 	{"spark", "3.5.5", "apache/spark:3.5.5", "3.5.5"},
 	{"flink", "1.20", "flink:1.20.6", "1.20.6"},
+	// built from deploy/python-runtime (python 3.12 + duckdb with httpfs preinstalled + boto3)
+	{"python", "3.12", "dataplatform/python-runtime:3.12-2", "3.12"},
+}
+
+// jobTypesMsg names the job types the platform accepts.
+const jobTypesMsg = "type must be spark-batch, flink-streaming, flink-batch or python-batch"
+
+var envKeyRe = regexp.MustCompile(`^[A-Z_][A-Z0-9_]{0,63}$`)
+
+// secretNameRe limits jobs to secrets made for jobs: without the prefix a job could read the platform's own credentials.
+var secretNameRe = regexp.MustCompile(`^job-[a-z0-9]([-a-z0-9]{0,57}[a-z0-9])?$`)
+
+// reservedEnv are environment variables the platform sets on python jobs.
+func reservedEnv(k string) bool {
+	return strings.HasPrefix(k, "AWS_") || strings.HasPrefix(k, "DP_") || k == "S3_ENDPOINT"
 }
 
 var memRe = regexp.MustCompile(`^[1-9][0-9]*[mg]$`)
@@ -82,6 +115,8 @@ func jobEngine(t string) string {
 		return "spark"
 	case "flink-streaming", "flink-batch":
 		return "flink"
+	case "python-batch":
+		return "python"
 	}
 	return ""
 }
@@ -110,7 +145,10 @@ func normalizeConfig(jobType string, c JobConfig) (JobConfig, error) {
 	if !strings.HasPrefix(c.ArtifactURI, "s3://") || len(c.ArtifactURI) <= len("s3://") {
 		return c, invalid("artifactUri must be an s3:// path (upload it on the Files page)")
 	}
-	if strings.HasSuffix(c.ArtifactURI, ".jar") && strings.TrimSpace(c.MainClass) == "" {
+	if eng == "python" && !strings.HasSuffix(c.ArtifactURI, ".py") && !strings.HasSuffix(c.ArtifactURI, ".pyz") {
+		return c, invalid("a python job runs a .py file or a .pyz zipapp")
+	}
+	if eng != "python" && strings.HasSuffix(c.ArtifactURI, ".jar") && strings.TrimSpace(c.MainClass) == "" {
 		return c, invalid("mainClass is required for a jar")
 	}
 	c.MainClass = strings.TrimSpace(c.MainClass)
@@ -121,6 +159,16 @@ func normalizeConfig(jobType string, c JobConfig) (JobConfig, error) {
 		c.Args = []string{}
 	}
 	for k := range c.Conf {
+		if eng == "python" {
+			// for python jobs conf entries become environment variables of the pod
+			if !envKeyRe.MatchString(k) {
+				return c, invalid(fmt.Sprintf("conf %q: python jobs take environment variables (A-Z, 0-9, _)", k))
+			}
+			if reservedEnv(k) {
+				return c, invalid(fmt.Sprintf("conf %q is managed by the platform", k))
+			}
+			continue
+		}
 		if strings.HasPrefix(k, "spark.kubernetes.") || strings.HasPrefix(k, "kubernetes.") || k == "spark.master" {
 			return c, invalid(fmt.Sprintf("conf %q is managed by the platform", k))
 		}
@@ -130,6 +178,38 @@ func normalizeConfig(jobType string, c JobConfig) (JobConfig, error) {
 	}
 	if c.Conf == nil {
 		c.Conf = map[string]string{}
+	}
+	if eng != "python" && len(c.Secrets) > 0 {
+		return c, invalid("secrets are only supported for python jobs")
+	}
+	if len(c.Secrets) > 10 {
+		return c, invalid("at most 10 secrets")
+	}
+	for _, n := range c.Secrets {
+		if !secretNameRe.MatchString(n) {
+			return c, invalid(fmt.Sprintf("secret %q: give the name of a Kubernetes secret that starts with job- (never the value)", n))
+		}
+	}
+	if eng == "python" {
+		py := c.Python
+		if py == nil {
+			py = &PythonSpec{CPU: 1, Memory: "1g", TimeoutMinutes: 60}
+		}
+		if py.CPU < 1 || py.CPU > 8 {
+			return c, invalid("cpu must be between 1 and 8")
+		}
+		if !memRe.MatchString(py.Memory) {
+			return c, invalid("memory must look like 512m or 2g")
+		}
+		if py.TimeoutMinutes == 0 {
+			py.TimeoutMinutes = 60
+		}
+		if py.TimeoutMinutes < 1 || py.TimeoutMinutes > 24*60 {
+			return c, invalid("timeoutMinutes must be between 1 and 1440")
+		}
+		c.MainClass = ""
+		c.Python, c.Spark, c.Flink = py, nil, nil
+		return c, nil
 	}
 	if eng == "spark" {
 		sp := c.Spark
@@ -145,7 +225,7 @@ func normalizeConfig(jobType string, c JobConfig) (JobConfig, error) {
 		if !memRe.MatchString(sp.DriverMemory) || !memRe.MatchString(sp.ExecutorMemory) {
 			return c, invalid("memory must look like 512m or 2g")
 		}
-		c.Spark, c.Flink = sp, nil
+		c.Spark, c.Flink, c.Python = sp, nil, nil
 	} else {
 		fl := c.Flink
 		if fl == nil {
@@ -162,7 +242,7 @@ func normalizeConfig(jobType string, c JobConfig) (JobConfig, error) {
 		default:
 			return c, invalid("upgradeMode must be stateless, last-state or savepoint")
 		}
-		c.Flink, c.Spark = fl, nil
+		c.Flink, c.Spark, c.Python = fl, nil, nil
 	}
 	return c, nil
 }
@@ -257,7 +337,7 @@ func (s *Store) CreateJob(j Job) (Job, error) {
 		return Job{}, err
 	}
 	if jobEngine(j.Type) == "" {
-		return Job{}, invalid("type must be spark-batch, flink-streaming or flink-batch")
+		return Job{}, invalid(jobTypesMsg)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -269,6 +349,7 @@ func (s *Store) CreateJob(j Job) (Job, error) {
 	}
 	s.nextJob++
 	j.Name, j.ID, j.LatestVersion, j.CreatedAt = name, fmt.Sprintf("job-%04d", s.nextJob), 0, s.now()
+	j.Schedule, j.Timezone, j.NextRunAt = "", "", nil // set through PATCH, which validates it
 	if j.Owner == "" {
 		j.Owner = "jimmy"
 	}
@@ -293,6 +374,8 @@ type JobPatch struct {
 	Description *string `json:"description"`
 	FolderID    *string `json:"folderId"`
 	Type        *string `json:"type"`
+	Schedule    *string `json:"schedule"` // "" switches the schedule off
+	Timezone    *string `json:"timezone"`
 }
 
 func (s *Store) UpdateJob(id string, p JobPatch) (Job, error) {
@@ -319,9 +402,29 @@ func (s *Store) UpdateJob(id string, p JobPatch) (Job, error) {
 	if (name != j.Name || folder != j.FolderID) && s.siblingNameTaken(folder, name, id, "") {
 		return Job{}, conflict("a folder or job with this name already exists here")
 	}
+	if p.Schedule != nil || p.Timezone != nil || p.Type != nil {
+		typ, expr, tz := j.Type, j.Schedule, j.Timezone
+		if p.Type != nil {
+			typ = *p.Type
+		}
+		if p.Schedule != nil {
+			expr = *p.Schedule
+		}
+		if p.Timezone != nil {
+			tz = *p.Timezone
+		}
+		if typ == "flink-streaming" && strings.TrimSpace(expr) != "" {
+			return Job{}, invalid("a streaming job runs until it is stopped and cannot have a schedule")
+		}
+		if p.Schedule != nil || p.Timezone != nil {
+			if err := s.setSchedule(j, expr, tz); err != nil {
+				return Job{}, err
+			}
+		}
+	}
 	if p.Type != nil && *p.Type != j.Type {
 		if jobEngine(*p.Type) == "" {
-			return Job{}, invalid("type must be spark-batch, flink-streaming or flink-batch")
+			return Job{}, invalid(jobTypesMsg)
 		}
 		if s.hasActive(id) {
 			return Job{}, conflict("cannot change the type while an instance is active")

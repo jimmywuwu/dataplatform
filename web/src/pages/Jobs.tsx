@@ -1,14 +1,16 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { api, type EngineVersion, type Folder, type Job, type JobConfig, type JobDetail, type JobVersion } from "../api";
-import { EngineIcon, ErrorBox, StateBadge, ago, duration, usePoll, useToast } from "../ui";
+import { EngineIcon, ErrorBox, engineOfType, StateBadge, ago, duration, usePoll, useToast } from "../ui";
 import { InstancePanel } from "./InstanceDrawer";
 
 const TYPES = [
   { v: "spark-batch", label: "Spark 批次" },
   { v: "flink-streaming", label: "Flink 串流" },
   { v: "flink-batch", label: "Flink 批次" },
+  { v: "python-batch", label: "Python 批次(DuckDB)" },
 ];
-const engineOf = (t: string) => (t.startsWith("flink") ? "flink" : "spark");
+const engineOf = engineOfType;
+const ENGINE_LABEL = { spark: "Spark", flink: "Flink", python: "Python" } as const;
 const go = (id?: string) => { location.hash = id ? `#/jobs/${id}` : "#/jobs"; };
 
 export default function Jobs({ param }: { param?: string }) {
@@ -98,16 +100,19 @@ interface Form {
   type: string; engineVersion: string; artifactUri: string; mainClass: string; args: string; conf: string; comment: string;
   dCores: number; dMem: string; eInst: number; eCores: number; eMem: string;
   par: number; slots: number; jm: string; tm: string; upgrade: string;
+  pyCpu: number; pyMem: string; pyTimeout: number; secrets: string;
 }
 const DEFAULT: Form = { type: "spark-batch", engineVersion: "", artifactUri: "", mainClass: "", args: "", conf: "", comment: "",
-  dCores: 1, dMem: "1g", eInst: 2, eCores: 1, eMem: "1g", par: 2, slots: 2, jm: "1g", tm: "1g", upgrade: "stateless" };
+  dCores: 1, dMem: "1g", eInst: 2, eCores: 1, eMem: "1g", par: 2, slots: 2, jm: "1g", tm: "1g", upgrade: "stateless",
+  pyCpu: 1, pyMem: "1g", pyTimeout: 60, secrets: "" };
 
 function toForm(type: string, c: JobConfig | undefined): Form {
   if (!c) return { ...DEFAULT, type };
   return { ...DEFAULT, type, engineVersion: c.engineVersion, artifactUri: c.artifactUri, mainClass: c.mainClass, args: c.args.join("\n"),
-    conf: Object.entries(c.conf).map(([k, v]) => `${k}=${v}`).join("\n"),
+    conf: Object.entries(c.conf).map(([k, v]) => `${k}=${v}`).join("\n"), secrets: (c.secrets ?? []).join("\n"),
     ...(c.spark ? { dCores: c.spark.driverCores, dMem: c.spark.driverMemory, eInst: c.spark.executorInstances, eCores: c.spark.executorCores, eMem: c.spark.executorMemory } : {}),
-    ...(c.flink ? { par: c.flink.parallelism, slots: c.flink.taskSlots, jm: c.flink.jobManagerMemory, tm: c.flink.taskManagerMemory, upgrade: c.flink.upgradeMode } : {}) };
+    ...(c.flink ? { par: c.flink.parallelism, slots: c.flink.taskSlots, jm: c.flink.jobManagerMemory, tm: c.flink.taskManagerMemory, upgrade: c.flink.upgradeMode } : {}),
+    ...(c.python ? { pyCpu: c.python.cpu, pyMem: c.python.memory, pyTimeout: c.python.timeoutMinutes } : {}) };
 }
 function toConfig(f: Form): JobConfig {
   const conf: Record<string, string> = {};
@@ -117,6 +122,7 @@ function toConfig(f: Form): JobConfig {
     conf[l.slice(0, i).trim()] = l.slice(i + 1).trim();
   });
   const base = { engineVersion: f.engineVersion, artifactUri: f.artifactUri.trim(), mainClass: f.mainClass.trim(), args: f.args.split("\n").map((l) => l.trim()).filter(Boolean), conf };
+  if (engineOf(f.type) === "python") return { ...base, mainClass: "", python: { cpu: f.pyCpu, memory: f.pyMem, timeoutMinutes: f.pyTimeout }, secrets: f.secrets.split("\n").map((l) => l.trim()).filter(Boolean) };
   return engineOf(f.type) === "spark"
     ? { ...base, spark: { driverCores: f.dCores, driverMemory: f.dMem, executorInstances: f.eInst, executorCores: f.eCores, executorMemory: f.eMem } }
     : { ...base, flink: { parallelism: f.par, taskSlots: f.slots, jobManagerMemory: f.jm, taskManagerMemory: f.tm, upgradeMode: f.upgrade } };
@@ -183,24 +189,30 @@ function JobPage({ id, folders, onChanged, show }: { id: string; folders: Folder
             <select id="f-type" value={f.type} onChange={(e) => changeType(e.target.value)}>{TYPES.map((t) => <option key={t.v} value={t.v}>{t.label}({t.v})</option>)}</select>
             {d.job.type !== f.type && <small className="warn">切換引擎後必須重新儲存參數才能執行</small>}
           </label>
-          <label>{eng === "spark" ? "Spark" : "Flink"} 版本
+          <label>{ENGINE_LABEL[eng]} 版本
             <select id="f-engine" value={f.engineVersion} onChange={(e) => set("engineVersion", e.target.value)} required>
               <option value="" disabled>選擇版本</option>{versions.map((v) => <option key={v.version} value={v.version}>{v.version}({v.image})</option>)}
             </select>
           </label>
           <label className="wide">程式檔案(S3 路徑)
-            <input id="f-artifact" list="artifacts" value={f.artifactUri} onChange={(e) => set("artifactUri", e.target.value)} placeholder="s3://spark-artifacts/jars/app.jar" required />
+            <input id="f-artifact" list="artifacts" value={f.artifactUri} onChange={(e) => set("artifactUri", e.target.value)} placeholder={eng === "python" ? "s3://spark-artifacts/finance/fp.pyz" : "s3://spark-artifacts/jars/app.jar"} required />
             <datalist id="artifacts">{files.map((u) => <option key={u} value={u} />)}</datalist>
             <small>到「檔案」頁上傳後,可在此選擇或貼上路徑。</small>
           </label>
-          <label>主類別 {f.artifactUri.endsWith(".jar") ? "" : <span className="dim">(jar 才需要)</span>}
+          {eng !== "python" && <label>主類別 {f.artifactUri.endsWith(".jar") ? "" : <span className="dim">(jar 才需要)</span>}
             <input id="f-main" value={f.mainClass} onChange={(e) => set("mainClass", e.target.value)} placeholder="com.example.Main" />
-          </label>
+          </label>}
           <label>啟動參數(每行一個)
             <textarea id="f-args" rows={3} value={f.args} onChange={(e) => set("args", e.target.value)} placeholder={"--date\n2026-12-19"} />
           </label>
 
-          {eng === "spark" ? (
+          {eng === "python" ? (
+            <fieldset className="wide"><legend>Python 資源(單一 Pod,執行 python 檔案 參數…)</legend><div className="grid">
+              <label>CPU<input type="number" min={1} max={8} value={f.pyCpu} onChange={(e) => set("pyCpu", +e.target.value)} /></label>
+              <label>記憶體<input value={f.pyMem} onChange={(e) => set("pyMem", e.target.value)} placeholder="1g" /></label>
+              <label>逾時(分鐘)<input type="number" min={1} max={1440} value={f.pyTimeout} onChange={(e) => set("pyTimeout", +e.target.value)} /></label>
+            </div></fieldset>
+          ) : eng === "spark" ? (
             <fieldset className="wide"><legend>Spark 資源</legend><div className="grid">
               <label>Driver 核心<input type="number" min={1} max={8} value={f.dCores} onChange={(e) => set("dCores", +e.target.value)} /></label>
               <label>Driver 記憶體<input value={f.dMem} onChange={(e) => set("dMem", e.target.value)} placeholder="1g" /></label>
@@ -221,10 +233,14 @@ function JobPage({ id, folders, onChanged, show }: { id: string; folders: Folder
               </label>
             </div></fieldset>
           )}
-          <label className="wide">進階設定({eng === "spark" ? "Spark conf" : "Flink 設定"},每行 key=value)
-            <textarea id="f-conf" rows={3} value={f.conf} onChange={(e) => set("conf", e.target.value)} placeholder={eng === "spark" ? "spark.sql.shuffle.partitions=64" : "execution.checkpointing.interval=60s"} />
-            <small>kubernetes 相關與 spark.master 由平台管理,不可覆寫。</small>
+          <label className="wide">{eng === "python" ? "環境變數(每行 KEY=value)" : `進階設定(${eng === "spark" ? "Spark conf" : "Flink 設定"},每行 key=value)`}
+            <textarea id="f-conf" rows={3} value={f.conf} onChange={(e) => set("conf", e.target.value)} placeholder={eng === "python" ? "FP_STORE=s3://finance-lake" : eng === "spark" ? "spark.sql.shuffle.partitions=64" : "execution.checkpointing.interval=60s"} />
+            <small>{eng === "python" ? "AWS_*、DP_*、S3_ENDPOINT 由平台注入,不可覆寫。這裡的值是明文,金鑰請用下方的 Secret。" : "kubernetes 相關與 spark.master 由平台管理,不可覆寫。"}</small>
           </label>
+          {eng === "python" && <label className="wide">Secret 名稱(每行一個)
+            <textarea id="f-secrets" rows={2} value={f.secrets} onChange={(e) => set("secrets", e.target.value)} placeholder="job-finance" />
+            <small>只填 Kubernetes Secret 的名稱(以 job- 開頭),不要填值。Secret 裡的每個 key 會成為環境變數。</small>
+          </label>}
           <label className="wide">這次修改的說明(選填)<input value={f.comment} onChange={(e) => set("comment", e.target.value)} placeholder="例如:把 executor 調到 4" /></label>
           {err && <div className="alert bad wide">{err}</div>}
           <div className="acts wide end">
@@ -234,6 +250,8 @@ function JobPage({ id, folders, onChanged, show }: { id: string; folders: Folder
           </div>
         </form>
       </section>
+
+      {j.type !== "flink-streaming" && <SchedulePanel key={`${j.id}:${j.schedule ?? ""}:${j.timezone ?? ""}`} job={j} show={show} onSaved={async (nj) => setD((x) => x && { ...x, job: nj })} />}
 
       <InstancePanel jobName={j.name} inst={inst} show={show} />
     </div>
@@ -291,11 +309,40 @@ function Create({ kind, parent, parentName, onClose, onDone }: { kind: "folder" 
   );
 }
 
+// ---------------- schedule (belongs to the job, not to a configuration version) ----------------
+
+function SchedulePanel({ job, show, onSaved }: { job: Job; show: (m: string) => void; onSaved: (j: Job) => void }) {
+  const [expr, setExpr] = useState(job.schedule ?? "");
+  const [tz, setTz] = useState(job.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
+  const [err, setErr] = useState<string>();
+  const save = async (schedule: string) => {
+    setErr(undefined);
+    try { onSaved(await api.updateJob(job.id, { schedule, timezone: tz })); show(schedule ? "排程已儲存" : "排程已關閉"); } catch (e) { setErr((e as Error).message); }
+  };
+  return (
+    <section className="panel">
+      <div className="sect"><h3>排程</h3><span className="dim">{job.nextRunAt ? `下次執行:${new Date(job.nextRunAt).toLocaleString()}` : "未啟用,只能手動執行"}</span></div>
+      <form className="form" onSubmit={(e) => { e.preventDefault(); save(expr); }}>
+        <label>Cron(分 時 日 月 週)<input id="f-cron" className="mono" value={expr} onChange={(e) => setExpr(e.target.value)} placeholder="17 6 * * *" required />
+          <small>前一次還在執行時會跳過這一次。</small></label>
+        <label>時區<input id="f-tz" value={tz} onChange={(e) => setTz(e.target.value)} placeholder="Asia/Taipei" required /></label>
+        {err && <div className="alert bad wide">{err}</div>}
+        <div className="acts wide end">
+          {job.schedule && <button type="button" className="btn" onClick={() => save("")}>關閉排程</button>}
+          <button className="btn primary">儲存排程</button>
+        </div>
+      </form>
+    </section>
+  );
+}
+
 // ---------------- version side panel: pick, load and compare parameters ----------------
 
 function flat(c: JobConfig): Record<string, string> {
   const o: Record<string, string> = { "引擎版本": c.engineVersion, "程式檔案": c.artifactUri, "主類別": c.mainClass || "-", "啟動參數": c.args.join(" ") || "-" };
   Object.entries(c.conf).forEach(([k, v]) => { o[`conf: ${k}`] = v; });
+  if (c.secrets?.length) o["Secret"] = c.secrets.join(", ");
+  if (c.python) Object.entries({ "CPU": c.python.cpu, "記憶體": c.python.memory, "逾時(分鐘)": c.python.timeoutMinutes }).forEach(([k, v]) => { o[k] = String(v); });
   if (c.spark) Object.entries({ "Driver 核心": c.spark.driverCores, "Driver 記憶體": c.spark.driverMemory, "Executor 數量": c.spark.executorInstances, "Executor 核心": c.spark.executorCores, "Executor 記憶體": c.spark.executorMemory }).forEach(([k, v]) => { o[k] = String(v); });
   if (c.flink) Object.entries({ "Parallelism": c.flink.parallelism, "Task slots": c.flink.taskSlots, "JobManager 記憶體": c.flink.jobManagerMemory, "TaskManager 記憶體": c.flink.taskManagerMemory, "升級模式": c.flink.upgradeMode }).forEach(([k, v]) => { o[k] = String(v); });
   return o;

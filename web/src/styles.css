@@ -164,6 +164,7 @@ pre.log{margin:0;background:var(--surface-2);border:1px solid var(--line);border
 .withicon{display:flex;align-items:center;gap:8px}
 td.withicon{display:table-cell}td.withicon .eicon{margin-right:8px}
 img.eicon{object-fit:contain}
+.eicon.epy{border-radius:4px;background:#3776ab;color:#ffd43b;font-weight:700;text-align:center;line-height:1.8;font-family:ui-monospace,monospace}
 
 /* tree toolbar + version side panel */
 .treetools{display:flex;flex-direction:column;gap:6px;padding:8px 10px 10px;border-bottom:1px solid var(--line);margin-bottom:6px}

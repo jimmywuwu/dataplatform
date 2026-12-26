@@ -1,5 +1,5 @@
 // Package api implements the platform REST API (/api/v1).
-// Storage is in-memory for now; the JSON contract is what the web UI codes against.
+// State is kept in memory and mirrored to a file (persist.go); the JSON contract is what the web UI codes against.
 package api
 
 import "time"
@@ -20,19 +20,23 @@ const (
 type Job struct {
 	ID            string    `json:"id"`
 	Name          string    `json:"name"`
-	Type          string    `json:"type"` // spark-batch | flink-streaming | flink-batch
+	Type          string    `json:"type"` // spark-batch | flink-streaming | flink-batch | python-batch
 	Description   string    `json:"description"`
 	FolderID      string    `json:"folderId"` // "" = workspace root
 	Owner         string    `json:"owner"`
 	LatestVersion int       `json:"latestVersion"`
 	CreatedAt     time.Time `json:"createdAt"`
+
+	Schedule  string     `json:"schedule,omitempty"` // 5-field cron expression; "" = only run by hand
+	Timezone  string     `json:"timezone,omitempty"` // IANA zone the schedule is read in
+	NextRunAt *time.Time `json:"nextRunAt,omitempty"`
 }
 
 type Instance struct {
 	ID        string     `json:"id"`
 	JobID     string     `json:"jobId"`
 	JobName   string     `json:"jobName"`
-	Engine    string     `json:"engine"` // spark | flink
+	Engine    string     `json:"engine"` // spark | flink | python
 	Mode      string     `json:"mode"`   // batch | streaming
 	State     State      `json:"state"`
 	Version   int        `json:"version"`
@@ -44,7 +48,7 @@ type Instance struct {
 	Progress  *int       `json:"progress,omitempty"`
 	Message   string     `json:"message,omitempty"`
 	Savepoint string     `json:"savepoint,omitempty"`
-	K8sRef    string     `json:"k8sRef,omitempty"` // name of the SparkApplication / FlinkDeployment
+	K8sRef    string     `json:"k8sRef,omitempty"` // name of the SparkApplication / FlinkDeployment / Job
 	StartedAt time.Time  `json:"startedAt"`
 	EndedAt   *time.Time `json:"endedAt,omitempty"`
 

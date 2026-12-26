@@ -1,6 +1,29 @@
 image:
   repository: ghcr.io/jimmywuwu/dataplatform-api
   tag: latest
-replicaCount: 1
+# image python-batch jobs run in (built from deploy/python-runtime by the release workflow)
+pythonRuntimeImage: ghcr.io/jimmywuwu/dataplatform-python-runtime:3.12-2
+
 service:
   port: 80
+
+# Login token of the API and the web console. Empty: generated on first install and kept on upgrades.
+apiToken: ""
+
+# Jobs, folders, schedules and run history (one JSON file on this volume).
+state:
+  size: 1Gi
+  storageClass: ""   # "" = the cluster's default (local-path on k3s)
+
+s3:
+  # true: run SeaweedFS in the cluster with generated credentials.
+  # false: use an external S3 service; create the secret dp-s3-credentials (AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY) first.
+  enabled: true
+  externalEndpoint: ""   # e.g. https://s3.example.com
+  size: 50Gi
+  storageClass: ""
+  buckets: [spark-artifacts, finance-lake, warehouse, checkpoints, spark-events]
+
+resources:
+  requests: {cpu: 50m, memory: 64Mi}
+  limits: {memory: 512Mi}
