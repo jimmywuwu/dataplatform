@@ -251,6 +251,8 @@ function JobPage({ id, folders, onChanged, show }: { id: string; folders: Folder
         </form>
       </section>
 
+      {j.type !== "flink-streaming" && <SchedulePanel key={`${j.id}:${j.schedule ?? ""}:${j.timezone ?? ""}`} job={j} show={show} onSaved={async (nj) => setD((x) => x && { ...x, job: nj })} />}
+
       <InstancePanel jobName={j.name} inst={inst} show={show} />
     </div>
     <VersionSide info={
@@ -304,6 +306,33 @@ function Create({ kind, parent, parentName, onClose, onDone }: { kind: "folder" 
         <div className="acts end"><button type="button" className="btn" onClick={onClose}>取消</button><button className="btn primary">建立</button></div>
       </form>
     </>
+  );
+}
+
+// ---------------- schedule (belongs to the job, not to a configuration version) ----------------
+
+function SchedulePanel({ job, show, onSaved }: { job: Job; show: (m: string) => void; onSaved: (j: Job) => void }) {
+  const [expr, setExpr] = useState(job.schedule ?? "");
+  const [tz, setTz] = useState(job.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
+  const [err, setErr] = useState<string>();
+  const save = async (schedule: string) => {
+    setErr(undefined);
+    try { onSaved(await api.updateJob(job.id, { schedule, timezone: tz })); show(schedule ? "排程已儲存" : "排程已關閉"); } catch (e) { setErr((e as Error).message); }
+  };
+  return (
+    <section className="panel">
+      <div className="sect"><h3>排程</h3><span className="dim">{job.nextRunAt ? `下次執行:${new Date(job.nextRunAt).toLocaleString()}` : "未啟用,只能手動執行"}</span></div>
+      <form className="form" onSubmit={(e) => { e.preventDefault(); save(expr); }}>
+        <label>Cron(分 時 日 月 週)<input id="f-cron" className="mono" value={expr} onChange={(e) => setExpr(e.target.value)} placeholder="17 6 * * *" required />
+          <small>前一次還在執行時會跳過這一次。</small></label>
+        <label>時區<input id="f-tz" value={tz} onChange={(e) => setTz(e.target.value)} placeholder="Asia/Taipei" required /></label>
+        {err && <div className="alert bad wide">{err}</div>}
+        <div className="acts wide end">
+          {job.schedule && <button type="button" className="btn" onClick={() => save("")}>關閉排程</button>}
+          <button className="btn primary">儲存排程</button>
+        </div>
+      </form>
+    </section>
   );
 }
 

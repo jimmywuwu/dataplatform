@@ -1,5 +1,5 @@
 // Package api implements the platform REST API (/api/v1).
-// Storage is in-memory for now; the JSON contract is what the web UI codes against.
+// State is kept in memory and mirrored to a file (persist.go); the JSON contract is what the web UI codes against.
 package api
 
 import "time"
@@ -26,6 +26,10 @@ type Job struct {
 	Owner         string    `json:"owner"`
 	LatestVersion int       `json:"latestVersion"`
 	CreatedAt     time.Time `json:"createdAt"`
+
+	Schedule  string     `json:"schedule,omitempty"` // 5-field cron expression; "" = only run by hand
+	Timezone  string     `json:"timezone,omitempty"` // IANA zone the schedule is read in
+	NextRunAt *time.Time `json:"nextRunAt,omitempty"`
 }
 
 type Instance struct {

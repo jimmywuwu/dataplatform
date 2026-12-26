@@ -80,11 +80,13 @@ func (r *Runner) ensureSecret(ctx context.Context, ak, sk string) error {
 		StringData: map[string]string{"AWS_ACCESS_KEY_ID": ak, "AWS_SECRET_ACCESS_KEY": sk},
 	}
 	cli := r.cs.CoreV1().Secrets(r.cfg.Namespace)
-	if _, err := cli.Get(ctx, sec.Name, metav1.GetOptions{}); apierrors.IsNotFound(err) {
+	if cur, err := cli.Get(ctx, sec.Name, metav1.GetOptions{}); apierrors.IsNotFound(err) {
 		_, err = cli.Create(ctx, sec, metav1.CreateOptions{})
 		return err
 	} else if err != nil {
 		return err
+	} else if string(cur.Data["AWS_ACCESS_KEY_ID"]) == ak && string(cur.Data["AWS_SECRET_ACCESS_KEY"]) == sk {
+		return nil // e.g. created by the Helm chart, which gives the API read access only
 	}
 	_, err := cli.Update(ctx, sec, metav1.UpdateOptions{})
 	return err

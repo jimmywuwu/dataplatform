@@ -77,6 +77,15 @@ type EngineVersion struct {
 	Patch   string `json:"patch"`   // exact release inside the image
 }
 
+// SetPythonImage points the python engine at another registry's copy of the runtime image.
+func SetPythonImage(image string) {
+	for i := range Engines {
+		if Engines[i].Engine == "python" {
+			Engines[i].Image = image
+		}
+	}
+}
+
 // Engines is the allow-list of engine versions (and the images they map to). Only versions verified on the cluster are listed.
 var Engines = []EngineVersion{
 	{"spark", "3.5.5", "apache/spark:3.5.5", "3.5.5"},
@@ -340,6 +349,7 @@ func (s *Store) CreateJob(j Job) (Job, error) {
 	}
 	s.nextJob++
 	j.Name, j.ID, j.LatestVersion, j.CreatedAt = name, fmt.Sprintf("job-%04d", s.nextJob), 0, s.now()
+	j.Schedule, j.Timezone, j.NextRunAt = "", "", nil // set through PATCH, which validates it
 	if j.Owner == "" {
 		j.Owner = "jimmy"
 	}
@@ -364,6 +374,8 @@ type JobPatch struct {
 	Description *string `json:"description"`
 	FolderID    *string `json:"folderId"`
 	Type        *string `json:"type"`
+	Schedule    *string `json:"schedule"` // "" switches the schedule off
+	Timezone    *string `json:"timezone"`
 }
 
 func (s *Store) UpdateJob(id string, p JobPatch) (Job, error) {
@@ -389,6 +401,26 @@ func (s *Store) UpdateJob(id string, p JobPatch) (Job, error) {
 	}
 	if (name != j.Name || folder != j.FolderID) && s.siblingNameTaken(folder, name, id, "") {
 		return Job{}, conflict("a folder or job with this name already exists here")
+	}
+	if p.Schedule != nil || p.Timezone != nil || p.Type != nil {
+		typ, expr, tz := j.Type, j.Schedule, j.Timezone
+		if p.Type != nil {
+			typ = *p.Type
+		}
+		if p.Schedule != nil {
+			expr = *p.Schedule
+		}
+		if p.Timezone != nil {
+			tz = *p.Timezone
+		}
+		if typ == "flink-streaming" && strings.TrimSpace(expr) != "" {
+			return Job{}, invalid("a streaming job runs until it is stopped and cannot have a schedule")
+		}
+		if p.Schedule != nil || p.Timezone != nil {
+			if err := s.setSchedule(j, expr, tz); err != nil {
+				return Job{}, err
+			}
+		}
 	}
 	if p.Type != nil && *p.Type != j.Type {
 		if jobEngine(*p.Type) == "" {

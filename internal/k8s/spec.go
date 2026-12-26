@@ -411,10 +411,11 @@ func PythonJob(c Config, ref string, i api.Instance, v api.JobVersion) (map[stri
 			"template": map[string]any{
 				"metadata": map[string]any{"labels": labels(i)},
 				"spec": map[string]any{
-					"restartPolicy":         "Never",
-					"activeDeadlineSeconds": timeout,
-					"initContainers":        []any{fetchInit(c, cfg.ArtifactURI, file, dir)},
-					"containers":            []any{main},
+					"restartPolicy":                "Never",
+					"automountServiceAccountToken": false, // the program has no business with the Kubernetes API
+					"activeDeadlineSeconds":        timeout,
+					"initContainers":               []any{fetchInit(c, cfg.ArtifactURI, file, dir)},
+					"containers":                   []any{main},
 					"volumes": []any{
 						map[string]any{"name": "artifacts", "emptyDir": map[string]any{}},
 						map[string]any{"name": "work", "emptyDir": map[string]any{}},

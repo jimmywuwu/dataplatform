@@ -35,7 +35,7 @@ export default function App() {
           Data Platform
         </div>
         <div className="search">搜尋任務、實例、資料表</div>
-        <span className="ws">kind-dataplatform</span>
+        <span className="ws">{location.host}</span>
         <button className="btn themebtn" onClick={() => setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark")}>深色 / 淺色</button>
         <div className="avatar" title="jimmy">J</div>
       </header>

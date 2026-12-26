@@ -1,7 +1,7 @@
 // Types mirror internal/api/types.go. Keep in sync.
 export type State = "QUEUED" | "SUBMITTED" | "RUNNING" | "UPGRADING" | "SUCCEEDED" | "FAILED" | "KILLED" | "SUSPENDED";
 
-export interface Job { id: string; name: string; type: string; description: string; owner: string; folderId: string; latestVersion: number; createdAt: string }
+export interface Job { id: string; name: string; type: string; description: string; owner: string; folderId: string; latestVersion: number; createdAt: string; schedule?: string; timezone?: string; nextRunAt?: string }
 export interface Folder { id: string; name: string; parentId: string; createdAt: string }
 export interface SparkSpec { driverCores: number; driverMemory: string; executorInstances: number; executorCores: number; executorMemory: string }
 export interface FlinkSpec { parallelism: number; taskSlots: number; jobManagerMemory: string; taskManagerMemory: string; upgradeMode: string }
@@ -37,7 +37,7 @@ export const api = {
   jobs: () => req<Job[]>("GET", "/jobs"),
   createJob: (j: { name: string; type: string; description: string; folderId: string }) => req<Job>("POST", "/jobs", j),
   job: (id: string) => req<JobDetail>("GET", `/jobs/${id}`),
-  updateJob: (id: string, p: Partial<Pick<Job, "name" | "description" | "folderId" | "type">>) => req<Job>("PATCH", `/jobs/${id}`, p),
+  updateJob: (id: string, p: Partial<Pick<Job, "name" | "description" | "folderId" | "type" | "schedule" | "timezone">>) => req<Job>("PATCH", `/jobs/${id}`, p),
   deleteJob: (id: string) => req<void>("DELETE", `/jobs/${id}`),
   setConfig: (id: string, c: JobConfig, comment: string) => req<JobVersion>("PUT", `/jobs/${id}/config`, { ...c, comment }),
   engines: () => req<EngineVersion[]>("GET", "/engines"),

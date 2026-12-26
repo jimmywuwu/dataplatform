@@ -3,9 +3,10 @@
 Control plane and web console for managing Spark and Flink jobs on Kubernetes.
 
 ## Layout
-- `cmd/api`, `internal/api` – Go platform API (`/api/v1`, in-memory store with sample data)
+- `cmd/api`, `internal/api` – Go platform API (`/api/v1`, state in memory, mirrored to `STATE_FILE`)
 - `web` – React + Vite console (jobs, runs, catalog, compute, SQL editor)
-- `deploy/kind`, `deploy/infra`, `deploy/chart` – local cluster, PostgreSQL + S3 storage, Helm chart
+- `deploy/kind`, `deploy/infra` – local cluster, PostgreSQL + S3 storage
+- `deploy/chart`, `deploy/k3s` – Helm chart (API + console + S3) and how to run it on a server
 - `examples` – verified Spark / Flink example manifests
 
 ## Local development
@@ -34,7 +35,7 @@ One Kubernetes Job runs `python <file.py|.pyz> <args>` in the image from `deploy
 ```bash
 kubectl create secret generic job-finance --from-env-file=finance.env   # KEY=value lines; keep this file out of git
 ```
-A failed run is not retried. On timeout the pod is stopped but kept, so its log stays readable. There is no cron yet, and jobs live in the API's memory, so they are lost when it restarts.
+A failed run is not retried. On timeout the pod is stopped but kept, so its log stays readable. A job can have a cron schedule with a time zone (job page, or `PATCH /api/v1/jobs/{id}` with `schedule` and `timezone`): a run is skipped while the previous one is active, and runs missed while the API was down are made up for once.
 
 Set `API_URL` to point the UI at another API address. The SQL endpoint is a stub until Trino is wired.
 
@@ -57,4 +58,7 @@ claude mcp add dataplatform -- go run ./cmd/mcp            # add -read-only for 
 MCP_TOKEN=$(openssl rand -hex 16) go run ./cmd/mcp -http :18090   # endpoint: /mcp, header: Authorization: Bearer <token>
 ```
 
-The platform API itself has no authentication yet. Keep the MCP HTTP endpoint behind the token and do not expose the API port to untrusted networks.
+With `API_TOKEN` set, the API and the console require it: as a bearer token (`DP_API_TOKEN` for the MCP server) or as the password in the browser's login prompt. Without it they are open to anyone who can reach the port.
+
+## Deploying
+See [deploy/k3s/README.md](deploy/k3s/README.md) for a single server with k3s. API settings for other setups: `STATE_FILE` (without it, jobs are lost on restart), `SEED=false` (no sample data), `API_TOKEN`, `PYTHON_RUNTIME_IMAGE`.

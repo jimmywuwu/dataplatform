@@ -5,6 +5,7 @@ go 1.25.0
 require (
 	github.com/minio/minio-go/v7 v7.0.80
 	github.com/modelcontextprotocol/go-sdk v1.9.1
+	github.com/robfig/cron/v3 v3.0.1
 	k8s.io/api v0.31.4
 	k8s.io/apimachinery v0.31.4
 	k8s.io/client-go v0.31.4
