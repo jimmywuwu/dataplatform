@@ -10,5 +10,5 @@ build:
 docker:
 	docker build -t dataplatform-api:dev .
 python-runtime:
-	docker build -t dataplatform/python-runtime:3.12-1 deploy/python-runtime
-	kind load docker-image dataplatform/python-runtime:3.12-1 --name dataplatform
+	docker build -t dataplatform/python-runtime:3.12-2 deploy/python-runtime
+	kind load docker-image dataplatform/python-runtime:3.12-2 --name dataplatform

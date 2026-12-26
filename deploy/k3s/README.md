@@ -61,7 +61,7 @@ kubectl -n dataplatform create secret generic job-finance --from-env-file=financ
 在網頁上：
 
 1. 「檔案」頁上傳 `fp.pyz`。
-2. 新增 Python 批次任務，參數 `ingest`，環境變數 `FP_STORE=s3://finance-lake`，Secret 名稱 `job-finance`。
+2. 新增 Python 批次任務，參數 `ingest`，記憶體 `2g`，環境變數 `FP_STORE=s3://finance-lake`，Secret 名稱 `job-finance`。
 3. 先手動執行一次，成功後再設定排程。
 
 ## 備份

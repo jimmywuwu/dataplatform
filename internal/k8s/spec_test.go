@@ -201,7 +201,7 @@ func TestPythonJobShape(t *testing.T) {
 		t.Fatalf("envFrom %s", from)
 	}
 	cmd := c["command"].([]any)
-	if c["image"] != "dataplatform/python-runtime:3.12-1" || cmd[0] != "python" || cmd[1] != "/artifacts/fp.pyz" || cmd[2] != "ingest" || cmd[3] != "sec" {
+	if c["image"] != "dataplatform/python-runtime:3.12-2" || cmd[0] != "python" || cmd[1] != "/artifacts/fp.pyz" || cmd[2] != "ingest" || cmd[3] != "sec" {
 		t.Fatalf("container %v", c)
 	}
 	lim := c["resources"].(map[string]any)["limits"].(map[string]any)

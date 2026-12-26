@@ -91,7 +91,7 @@ var Engines = []EngineVersion{
 	{"spark", "3.5.5", "apache/spark:3.5.5", "3.5.5"},
 	{"flink", "1.20", "flink:1.20.6", "1.20.6"},
 	// built from deploy/python-runtime (python 3.12 + duckdb with httpfs preinstalled + boto3)
-	{"python", "3.12", "dataplatform/python-runtime:3.12-1", "3.12"},
+	{"python", "3.12", "dataplatform/python-runtime:3.12-2", "3.12"},
 }
 
 // jobTypesMsg names the job types the platform accepts.

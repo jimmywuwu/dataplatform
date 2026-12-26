@@ -1,4 +1,4 @@
-# Platform runtime for python-batch jobs: python 3.12 + duckdb (httpfs preinstalled, so jobs need no network for extensions) + boto3.
+# Platform runtime for python-batch jobs: python 3.12 + duckdb (httpfs preinstalled, so jobs need no network for extensions) + boto3 + zstandard.
 # Build and load into kind:  make python-runtime
 FROM python:3.12-slim
 RUN useradd --uid 1000 --create-home app
